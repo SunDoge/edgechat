@@ -1,5 +1,6 @@
 import { encodeBase64Url, OpenMlsMessagingCore, type DeviceIdentity, type WebCryptoMessagingCore } from "@edgechat/messaging-core";
 import type { ApiClient, SessionIdentity } from "@edgechat/sync";
+import { browserDeviceName } from "./browser-device-name";
 import { deviceSessionProofBytes } from "@edgechat/protocol";
 import { maxLength, minLength, object, pipe, safeParse, string, trim } from "valibot";
 import { loadIdentity, saveIdentity } from "@edgechat/client-storage/vault";
@@ -48,7 +49,7 @@ async function prepareDevice(profileId: string, core: WebCryptoMessagingCore) {
     mls,
     device: {
       device_id: identity.deviceId,
-      display_name: navigator.userAgent.includes("Mobile") ? "移动设备" : "浏览器",
+      display_name: browserDeviceName(),
       ...publicKeys,
       mls_key_packages: mlsKeyPackages,
       ...(identity.deviceCredential ? { device_credential: identity.deviceCredential } : {}),

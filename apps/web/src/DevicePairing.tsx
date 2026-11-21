@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { OTPInput } from "input-otp";
 import { renderSVG } from "uqr";
 import {
   deviceFingerprint, deviceLinkClaimBytes, encodeBase64Url, openAccountCredential,
@@ -14,9 +15,10 @@ import { createDeviceHistoryBundle, openDeviceHistoryBundle } from "./device-his
 import { deviceHistoryStagingFor } from "./device-history-staging";
 import { createDeviceHistoryManifest, openDeviceHistoryShard, sealDeviceHistoryShard, type DeviceHistoryManifest } from "./device-history-transfer";
 import type { AuthResult } from "./auth-model";
-import { ActionButton, TextInput } from "./ui";
+import { ActionButton } from "./ui";
 import { CopyButton } from "./CopyButton";
 import { devicePairingUrl } from "./device-pairing-link";
+import { browserDeviceName } from "./browser-device-name";
 
 type Request = { link_id: string; secret: string; deviceId: string; token: string; credential: string; pairingCode?: string };
 const SHORT_CODE = /^[2-9A-HJ-NP-Z]{8}$/;
@@ -74,7 +76,7 @@ export function DevicePairing({ profileId, api, core, onReady, onBack }: {
         const packages = mls.generateKeyPackages(24);
         await persist();
         const response = await api.createDeviceLink({
-          device_id: identity.deviceId, display_name: navigator.userAgent.includes("Mobile") ? "移动设备" : "浏览器",
+          device_id: identity.deviceId, display_name: browserDeviceName(),
           ...keys, mls_key_packages: packages,
         });
         const next = { link_id: response.link_id, secret: response.secret, deviceId: identity.deviceId, token: randomToken(), credential: randomToken(), pairingCode: response.pairing_code };
@@ -244,8 +246,25 @@ export function ApproveDevicePairing({ runtime, initialCode, onComplete }: { run
   }
 
   return <div className="mt-4 grid gap-2">
-    <TextInput label="新设备配对码" value={code} onChange={(value) => { setCode(value); setPreview(null); setStatus(""); setError(""); }} isDisabled={busy} inputProps={{ autoComplete: "off", spellCheck: false, maxLength: 96, placeholder: "7KMP-3XQT" }} />
-    {preview && <div className="break-words text-sm text-muted"><p>请核对新设备指纹</p><code className="block select-all">{fingerprint}</code><CopyButton value={fingerprint} label="复制新设备指纹" /></div>}
+    {FULL_CODE.test(code) ? <div className="flex items-center justify-between gap-2">
+      <p role="status" className="text-sm text-muted">已读取配对二维码</p>
+      <ActionButton variant="quiet" isDisabled={busy} onPress={() => { setCode(""); setPreview(null); setStatus(""); setError(""); }}>手动输入配对码</ActionButton>
+    </div> : <div className="grid gap-2">
+      <label htmlFor="device-pairing-otp" className="text-sm font-medium text-ink">新设备配对码</label>
+      <OTPInput id="device-pairing-otp" maxLength={8} inputMode="text" autoCapitalize="characters" autoComplete="off"
+        disabled={busy} value={code} pattern="^[2-9A-HJ-NP-Za-hj-np-z]*$" pasteTransformer={normalizeShortCode}
+        onChange={(value) => { setCode(normalizeShortCode(value)); setPreview(null); setStatus(""); setError(""); }}
+        render={({ slots }) => <div aria-hidden="true" className="grid w-full max-w-xs grid-cols-8 gap-1.5">
+          {slots.map(({ char, isActive }, index) => <span key={index} className={`grid h-11 min-w-0 place-items-center rounded-md border font-mono text-base font-semibold ${index === 4 ? "ml-1" : ""} ${isActive ? "border-brand ring-1 ring-brand" : "border-line bg-neutral-50"}`}>{char ?? "·"}</span>)}
+        </div>}
+      />
+    </div>}
+    {preview && <div className="break-words text-sm text-muted">
+      <p className="font-semibold text-ink">{preview.display_name}</p>
+      <p>请核对新设备显示的指纹</p>
+      <code className="block select-all">{fingerprint}</code>
+      <CopyButton value={fingerprint} label="复制新设备指纹" />
+    </div>}
     {status && <p role="status" className="text-sm text-muted">{status}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <ActionButton isDisabled={busy || (!isShort && !FULL_CODE.test(code.trim()))} onPress={() => void proceed()}>{busy ? "请稍候…" : preview ? "指纹一致，批准设备" : "查看配对请求"}</ActionButton>

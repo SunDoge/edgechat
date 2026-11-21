@@ -22,6 +22,7 @@
     "@simplewebauthn/browser": "14.0.0",
     "@tabler/icons-react": "^3.48.0",
     "dexie": "^4.4.6",
+    "input-otp": "1.5.0",
     "react": "^19.2.0",
     "react-aria-components": "^1.22.1",
     "react-dom": "^19.2.0",

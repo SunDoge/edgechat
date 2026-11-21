@@ -142,10 +142,18 @@ try {
   const code = await linked.locator("code").first().textContent({ timeout: 30_000 });
   assert.match(code ?? "", /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
   await bob.page.evaluate((id) => { location.hash = `pair-device=${id}`; }, linkId);
+  await bob.page.getByText("已读取配对二维码", { exact: true }).waitFor();
+  await bob.page.getByRole("button", { name: "查看配对请求" }).click();
+  await bob.page.getByText(/ · Chrome$/).last().waitFor();
+  await bob.page.getByRole("button", { name: "手动输入配对码" }).click();
   const pairingInput = bob.page.getByLabel("新设备配对码");
-  await pairingInput.waitFor();
-  assert.equal(await pairingInput.inputValue(), linkId);
-  await pairingInput.fill(code.toLowerCase());
+  await pairingInput.focus();
+  await pairingInput.evaluate((input, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", value);
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, code.toLowerCase());
+  assert.equal(await pairingInput.inputValue(), code.replace("-", ""));
   await bob.page.getByRole("button", { name: "查看配对请求" }).click();
   await bob.page.getByRole("button", { name: "指纹一致，批准设备" }).click();
   await bob.page.getByText(/设备已批准/).waitFor({ timeout: 30_000 });
