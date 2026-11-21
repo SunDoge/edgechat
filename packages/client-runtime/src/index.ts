@@ -60,6 +60,7 @@ export type BrowserRuntimeOptions = {
   accessToken: string;
   api?: ApiClient;
   database?: LocalDatabase;
+  onCachedSnapshot?(snapshot: RuntimeSnapshot): void;
 };
 
 function serverName(session: SessionIdentity): string {
@@ -137,11 +138,22 @@ export class BrowserMessagingRuntime extends EventTarget {
     const api = options.api ?? new ApiClient("", options.accessToken);
     api.setToken(options.accessToken);
     const db = options.database ?? new LocalDatabase(options.profileId);
+    const identityTask = loadIdentity(options.profileId).then((identity) => {
+      if (!identity?.mlsState) throw new Error("Device MLS state is unavailable");
+      return { identity, state: identity.mlsState };
+    });
     const [database, device] = await Promise.allSettled([
-      db.open().then(() => db.cachedSession<SessionIdentity>()),
-      loadIdentity(options.profileId).then(async (identity) => {
-        if (!identity?.mlsState) throw new Error("Device MLS state is unavailable");
-        const mls = await OpenMlsMessagingCore.create(identity.deviceId, identity.mlsState);
+      db.open().then(async () => {
+        const cached = await db.cachedSession<SessionIdentity>();
+        if (cached && options.onCachedSnapshot && cached.device_id === (await identityTask).identity.deviceId) {
+          const rooms = await db.cachedRooms<ServerRoom>();
+          options.onCachedSnapshot({ session: cached, rooms, connection: navigator.onLine ? "starting" : "offline" });
+          return { cached, rooms };
+        }
+        return { cached };
+      }),
+      identityTask.then(async ({ identity, state }) => {
+        const mls = await OpenMlsMessagingCore.create(identity.deviceId, state);
         return { identity, mls };
       }),
     ]);
@@ -151,7 +163,7 @@ export class BrowserMessagingRuntime extends EventTarget {
       throw database.status === "rejected" ? database.reason : device.status === "rejected" ? device.reason : new Error("Device startup failed");
     }
     const { identity, mls } = device.value;
-    const cached = database.value;
+    const { cached, rooms } = database.value;
     let session: SessionIdentity;
     try {
       session = cached?.device_id === identity.deviceId ? cached : await api.me();
@@ -163,7 +175,7 @@ export class BrowserMessagingRuntime extends EventTarget {
       throw cause;
     }
     const runtime = new BrowserMessagingRuntime({ ...options, api, database: db }, session, identity, mls);
-    try { await runtime.start(); return runtime; }
+    try { await runtime.start(rooms); return runtime; }
     catch (cause) { await runtime.close(); throw cause; }
   }
 
@@ -446,10 +458,10 @@ export class BrowserMessagingRuntime extends EventTarget {
     this.emit("state");
   }
 
-  private async start(): Promise<void> {
+  private async start(cachedRooms?: ServerRoom[]): Promise<void> {
     await this.db.bindAccount(this.session.user_id, this.session.display_name);
     await this.restoreOutgoingTransitions();
-    this.roomsState = await this.db.cachedRooms<ServerRoom>();
+    this.roomsState = cachedRooms ?? await this.db.cachedRooms<ServerRoom>();
     this.outbox = new OutboxEngine(this.api, this.db);
     this.outbox.addEventListener("changed", () => this.emit("messages"));
     this.outbox.addEventListener("sent", (received) => {

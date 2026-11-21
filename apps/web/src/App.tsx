@@ -211,13 +211,23 @@ export function App({ profile, initialToken }: Props) {
     if (!initialToken) { setCheckingSession(false); return; }
     let cleanup: (() => void) | undefined; let active = true;
     void import("@edgechat/client-runtime").then(({ BrowserMessagingRuntime }) =>
-      BrowserMessagingRuntime.open({ profileId: profile.profile_id, accessToken: initialToken, api })
+      BrowserMessagingRuntime.open({ profileId: profile.profile_id, accessToken: initialToken, api, onCachedSnapshot: (snapshot) => {
+        if (!active) return;
+        actions.setSessionState({ session: snapshot.session, token: initialToken });
+        actions.setRooms(snapshot.rooms);
+        actions.setConnection(snapshot.connection);
+      } })
     ).then((next) => {
       if (!active) { void next.close(); return; }
       cleanup = attachRuntime(next, initialToken);
-    }).catch(() => api.setToken(null)).finally(() => { if (active) setCheckingSession(false); });
+    }).catch(() => {
+      if (!active) return;
+      api.setToken(null);
+      actions.setSessionState(null);
+      actions.setRooms([]);
+    }).finally(() => { if (active) setCheckingSession(false); });
     return () => { active = false; cleanup?.(); const current = runtimeRef.current; runtimeRef.current = null; if (current) void current.close(); };
-  }, [api, attachRuntime, initialToken, profile.profile_id]);
+  }, [actions, api, attachRuntime, initialToken, profile.profile_id]);
 
   useEffect(() => {
     if (!runtime || !selectedId) { setMessages([]); return; }
@@ -308,25 +318,25 @@ export function App({ profile, initialToken }: Props) {
     location.reload();
   }
 
-  if (checkingSession) return <main className="grid min-h-dvh place-items-center bg-white text-sm text-muted" role="status">正在恢复本机消息与加密状态…</main>;
-  if (!sessionState || !runtime) return <AuthScreen profileId={profile.profile_id} api={api} core={core} onReady={authenticated} onSwitchAccount={profile.user_id ? signOut : undefined} />;
+  if (checkingSession && !sessionState) return <main className="grid min-h-dvh place-items-center bg-white text-sm text-muted" role="status">正在读取本机会话…</main>;
+  if (!sessionState) return <AuthScreen profileId={profile.profile_id} api={api} core={core} onReady={authenticated} onSwitchAccount={profile.user_id ? signOut : undefined} />;
 
   const selected = rooms.find((room) => room.room_id === selectedId) ?? null;
   return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[20rem_minmax(0,1fr)]">
     <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-brand-strong/10 bg-white`}>
       <header className="flex min-h-16 min-w-0 items-center justify-between border-b border-black/5 px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top))] sm:px-4">
         <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold tracking-tight text-ink">消息</h1><p className="truncate text-xs text-muted" title={sessionState.session.user_id}>{sessionState.session.user_id}</p><ConnectionStatus connection={connection} /></div>
-        <div className="hidden shrink-0 md:flex"><ActionButton variant="icon" aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton><ActionButton variant="icon" aria-label="已保存消息" onPress={() => void openSavedMessages()}><IconBookmark className="size-5" /></ActionButton><ActionButton variant="icon" aria-label="设置" onPress={() => setSettingsOpen(true)}><IconSettings className="size-5" /></ActionButton><ActionButton variant="icon" aria-label="刷新对话" onPress={() => void runtime.refreshRooms()}><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} /></ActionButton><ActionButton variant="icon" aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton></div>
+        <div className="hidden shrink-0 md:flex"><ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="已保存消息" onPress={() => void openSavedMessages()}><IconBookmark className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="设置" onPress={() => setSettingsOpen(true)}><IconSettings className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="刷新对话" onPress={() => void runtime?.refreshRooms()}><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton></div>
         <div className="flex shrink-0 md:hidden">
-          <ActionButton variant="icon" aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton>
-          <ActionButton variant="icon" aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton>
+          <ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton>
+          <ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton>
           <MenuTrigger>
-            <ActionButton variant="icon" aria-label="更多操作"><IconDotsVertical className="size-5" /></ActionButton>
+            <ActionButton variant="icon" isDisabled={!runtime} aria-label="更多操作"><IconDotsVertical className="size-5" /></ActionButton>
             <Popover placement="bottom end" className="z-50 min-w-44 rounded-xl bg-white p-1 shadow-xl ring-1 ring-black/10 outline-none">
               <Menu aria-label="更多操作" onAction={(key) => {
                 if (key === "saved") void openSavedMessages();
                 if (key === "settings") setSettingsOpen(true);
-                if (key === "refresh") void runtime.refreshRooms();
+                if (key === "refresh") void runtime?.refreshRooms();
               }} className="outline-none">
                 <MenuItem id="saved" className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-ink outline-none focus:bg-neutral-100"><IconBookmark className="size-5" />已保存消息</MenuItem>
                 <MenuItem id="refresh" className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-ink outline-none focus:bg-neutral-100"><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} />刷新对话</MenuItem>
@@ -338,13 +348,14 @@ export function App({ profile, initialToken }: Props) {
       </header>
       {error && <p role="alert" className="m-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       <nav aria-label="对话列表" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {rooms.length ? rooms.map((room) => <ActionButton key={room.room_id} variant="quiet" onPress={() => setSelectedId(room.room_id)} className="flex min-h-16 h-auto w-full items-center justify-start gap-3 rounded-xl text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand"><IconMessageCircle className="size-5" /></span><span className="min-w-0"><strong className="block truncate text-sm text-ink">{titleForRoom(room, sessionState.session.user_id)}</strong><span className="block truncate text-xs text-muted">{room.kind === "group" ? `${room.members.length} 位成员` : "端到端加密"}</span></span></ActionButton>) : <div className="px-4 py-12 text-center"><p className="text-sm font-medium text-ink">还没有对话</p><p className="mt-1 text-xs/5 text-muted">点右上角的加号，开始一段端到端加密对话。</p></div>}
+        {!runtime && <p role="status" className="px-3 py-2 text-xs text-muted">正在恢复加密状态…</p>}
+        {rooms.length ? rooms.map((room) => <ActionButton key={room.room_id} variant="quiet" isDisabled={!runtime} onPress={() => setSelectedId(room.room_id)} className="flex min-h-16 h-auto w-full items-center justify-start gap-3 rounded-xl text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand"><IconMessageCircle className="size-5" /></span><span className="min-w-0"><strong className="block truncate text-sm text-ink">{titleForRoom(room, sessionState.session.user_id)}</strong><span className="block truncate text-xs text-muted">{room.kind === "group" ? `${room.members.length} 位成员` : "端到端加密"}</span></span></ActionButton>) : runtime && <div className="px-4 py-12 text-center"><p className="text-sm font-medium text-ink">还没有对话</p><p className="mt-1 text-xs/5 text-muted">点右上角的加号，开始一段端到端加密对话。</p></div>}
       </nav>
     </aside>
-    {selected ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
-    {newConversation && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog runtime={runtime} onClose={() => setNewConversation(false)} onCreated={(roomId) => { setNewConversation(false); setSelectedId(roomId); }} /></Suspense>}
-    {searchRoomId && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => setSearchRoomId(null)} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
-    {settingsOpen && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
+    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
+    {newConversation && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog runtime={runtime} onClose={() => setNewConversation(false)} onCreated={(roomId) => { setNewConversation(false); setSelectedId(roomId); }} /></Suspense>}
+    {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => setSearchRoomId(null)} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
+    {settingsOpen && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
     {pwaUpdate !== "idle" && <aside className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl" aria-live="polite"><p className="min-w-0 flex-1">{pwaUpdate === "applying" ? "正在应用更新…" : "新版本已准备好"}</p>{pwaUpdate === "ready" && <><ActionButton variant="quiet" onPress={dismissPwaUpdate} className="h-9 text-white hover:bg-white/10">稍后</ActionButton><ActionButton variant="quiet" onPress={() => applyPwaUpdate()} className="bg-white font-semibold">更新</ActionButton></>}</aside>}
   </main>;
 }
