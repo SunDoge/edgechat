@@ -69,7 +69,7 @@ try {
   await bob.page.getByRole("button", { name: "接受", exact: true }).click();
   await bob.page.getByRole("button", { name: "接受", exact: true }).waitFor({ state: "detached", timeout: 15_000 });
 
-  // Hold MLS download to prove the cached rooms render independently.
+  // Hold MLS download to prove a notification opens the cached room first.
   const startupCdp = await bob.page.context().newCDPSession(bob.page);
   await startupCdp.send("Network.enable");
   await startupCdp.send("Network.setBypassServiceWorker", { bypass: true });
@@ -78,17 +78,20 @@ try {
   const mlsGate = new Promise((resolve) => { releaseMls = resolve; });
   await bob.page.route(mlsAsset, async (route) => { await mlsGate; await route.continue(); });
   try {
-    await bob.page.reload({ waitUntil: "domcontentloaded" });
-    await bob.page.getByText(alice.displayName, { exact: true }).waitFor({ timeout: 30_000 });
-    await bob.page.getByText("正在恢复加密状态…", { exact: true }).waitFor();
+    const notificationUrl = new URL(baseUrl);
+    notificationUrl.searchParams.set("source", "notification-test");
+    notificationUrl.hash = notificationHash;
+    await bob.page.goto(notificationUrl.href, { waitUntil: "domcontentloaded" });
+    const openingRoom = bob.page.getByRole("region", { name: "当前对话" });
+    await openingRoom.getByRole("heading", { name: alice.displayName }).waitFor({ timeout: 30_000 });
+    await openingRoom.getByText("正在恢复加密状态…", { exact: true }).waitFor();
   } finally {
     releaseMls();
   }
-  await bob.page.getByText("正在恢复加密状态…", { exact: true }).waitFor({ state: "hidden", timeout: 30_000 });
+  await bob.page.getByRole("region", { name: "当前对话" }).getByText("正在恢复加密状态…", { exact: true }).waitFor({ state: "hidden", timeout: 30_000 });
   await bob.page.unroute(mlsAsset);
   await startupCdp.detach();
   await bob.page.locator('header p[title^="@"]').waitFor({ timeout: 30_000 });
-  await bob.page.getByText(alice.displayName, { exact: true }).click();
   await bob.page.getByText(text, { exact: true }).waitFor({ timeout: 20_000 });
 
   await bob.page.getByRole("button", { name: "搜索当前对话" }).click();

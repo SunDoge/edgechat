@@ -487,6 +487,9 @@ export class BrowserMessagingRuntime extends EventTarget {
     this.sync.addEventListener("sync-request-succeeded", () => {
       if (!this.closed) this.setConnection(navigator.onLine ? "online" : "offline");
     });
+    this.sync.addEventListener("synced", (event) => {
+      this.emit("sync-checkpoint", (event as CustomEvent<{ cursor: number }>).detail);
+    });
     this.sync.addEventListener("sync-request-failed", (received) => {
       if (this.closed) return;
       const cause = (received as CustomEvent<unknown>).detail;

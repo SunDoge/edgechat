@@ -4,6 +4,10 @@ const SHARE_DATABASE = "edgechat-share-target";
 const SHARE_STORE = "shares";
 const PUSH_DATABASE = "edgechat-push";
 const PUSH_STORE = "configs";
+const PREFETCH_CACHE = "edgechat-push-prefetch-v1";
+const PREFETCH_MAX_BYTES = 512 * 1024;
+const PREFETCH_TTL_MS = 30_000;
+const PREFETCH_SLOT = "/_edgechat-prefetch/sync";
 const SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 const SHARE_MAX_TEXT = 16000;
 const SHARE_MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -29,6 +33,97 @@ function pushDatabase() {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+function databaseRequest(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function pushCursor(profileId, cursor) {
+  const db = await pushDatabase();
+  try {
+    const id = `sync-cursor:${profileId}`;
+    const store = db.transaction("settings", cursor === undefined ? "readonly" : "readwrite").objectStore("settings");
+    if (cursor === undefined) return (await databaseRequest(store.get(id)))?.value;
+    await databaseRequest(store.put({ id, value: cursor }));
+  } finally { db.close(); }
+}
+
+async function activePushIdentity() {
+  const request = indexedDB.open("edgechat-local-profiles");
+  request.onupgradeneeded = () => request.transaction.abort();
+  const db = await databaseRequest(request);
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(["settings", "profiles"], "readonly");
+      const request = transaction.objectStore("settings").get("active-profile");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const profile = request.result?.value;
+        if (!profile) { resolve(null); return; }
+        databaseRequest(transaction.objectStore("profiles").get(profile)).then(resolve, reject);
+      };
+    });
+  } finally { db.close(); }
+}
+
+async function syncCacheKey(authorization, cursor, clientProtocol, minServerProtocol) {
+  const key = JSON.stringify([authorization, String(cursor), String(clientProtocol), String(minServerProtocol)]);
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function prefetchPushSync(target) {
+  const profile = await activePushIdentity();
+  if (!profile?.access_token) return;
+  const checkpoint = await pushCursor(profile.profile_id);
+  if (!checkpoint || !Number.isSafeInteger(checkpoint.cursor) || checkpoint.cursor < 0) return;
+  const { cursor, clientProtocol, minServerProtocol } = checkpoint;
+  const authorization = `Bearer ${profile.access_token}`;
+  const response = await fetch(`/api/v1/sync?cursor=${cursor}`, {
+    cache: "no-store", signal: AbortSignal.timeout(3500),
+    headers: { authorization, "x-edgechat-client-protocol": clientProtocol, "x-edgechat-min-server-protocol": minServerProtocol },
+  });
+  if (!response.ok || !response.body) return;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > PREFETCH_MAX_BYTES) { await reader.cancel(); return; }
+    chunks.push(value);
+  }
+  const body = new Blob(chunks);
+  const page = JSON.parse(await body.text());
+  if (!Array.isArray(page.items) || !page.items.some((item) =>
+    item.kind === "room.event" && item.room_id === target.room_id && item.seq === target.seq)) return;
+  const headers = new Headers(response.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  headers.set("x-edgechat-prefetched-at", String(Date.now()));
+  headers.set("x-edgechat-prefetch-key", await syncCacheKey(authorization, cursor, clientProtocol, minServerProtocol));
+  const cache = await caches.open(PREFETCH_CACHE);
+  await cache.put(PREFETCH_SLOT, new Response(body, { headers }));
+}
+
+async function takePrefetchedSync(request, authorization, cursor) {
+  try {
+    const cache = await caches.open(PREFETCH_CACHE);
+    const key = await syncCacheKey(authorization, cursor, request.headers.get("x-edgechat-client-protocol"), request.headers.get("x-edgechat-min-server-protocol"));
+    const hit = await cache.match(PREFETCH_SLOT);
+    if (hit) {
+      const age = Date.now() - Number(hit.headers.get("x-edgechat-prefetched-at"));
+      const matches = hit.headers.get("x-edgechat-prefetch-key") === key;
+      if (matches || age >= PREFETCH_TTL_MS) await cache.delete(PREFETCH_SLOT);
+      if (matches && age >= 0 && age < PREFETCH_TTL_MS) return hit;
+    }
+  } catch { /* Background prefetch is optional. */ }
+  return fetch(request);
 }
 
 async function pushConfig(operation, value) {
@@ -138,9 +233,21 @@ self.addEventListener("install", event => {
 self.addEventListener("activate", event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("edgechat-shell-") && key !== CACHE).map(key => caches.delete(key))))); self.clients.claim(); });
 self.addEventListener("message", event => {
   if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+  const { type, profileId, cursor, clientProtocol, minServerProtocol } = event.data ?? {};
+  if (type === "EDGECHAT_SYNC_CHECKPOINT" && /^[a-f0-9-]{36}$/i.test(profileId)
+      && Number.isSafeInteger(cursor) && cursor >= 0 && /^\d{1,6}$/.test(clientProtocol) && /^\d{1,6}$/.test(minServerProtocol)) {
+    event.waitUntil(pushCursor(profileId, { cursor, clientProtocol, minServerProtocol }).catch(() => undefined));
+  }
 });
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
+  const authorization = event.request.headers.get("authorization");
+  const cursor = url.searchParams.get("cursor");
+  if (event.request.method === "GET" && url.origin === self.location.origin && url.pathname === "/api/v1/sync"
+      && authorization?.startsWith("Bearer ") && cursor && /^\d+$/.test(cursor)) {
+    event.respondWith(takePrefetchedSync(event.request, authorization, cursor));
+    return;
+  }
   if (url.origin === self.location.origin && url.pathname === "/share-target" && event.request.method === "POST") {
     event.respondWith(stageShareTarget(event.request));
     return;
@@ -185,7 +292,10 @@ self.addEventListener("push", event => {
   } catch { /* Keep generic notifications for payload-free or older pushes. */ }
   const url = target ? `/#message?${new URLSearchParams({ room: target.room_id, seq: String(target.seq) })}` : "/";
   const badge = typeof self.navigator?.setAppBadge === "function" ? self.navigator.setAppBadge().catch(() => undefined) : Promise.resolve();
-  const wakeClients = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clients => clients.forEach(client => client.postMessage({ type: "EDGECHAT_SYNC_HINT" })));
+  const wakeClients = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async clients => {
+    clients.forEach(client => client.postMessage({ type: "EDGECHAT_SYNC_HINT" }));
+    if (target && !clients.some(client => client.visibilityState === "visible")) await prefetchPushSync(target);
+  }).catch(() => undefined);
   event.waitUntil(Promise.all([
     self.registration.showNotification("EdgeChat", { body: "有新的加密活动，打开后即可同步", icon: "/icon.svg",
       tag: target ? `edgechat:${target.room_id}:${target.seq}` : "edgechat-sync", data: { url } }),

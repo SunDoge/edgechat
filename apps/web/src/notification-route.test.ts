@@ -49,3 +49,37 @@ it("rejects invalid room IDs and sequence numbers", () => {
   expect(parseNotificationTarget("#message?room=%21example-room1234%3Achat.example&seq=9007199254740992")).toBeNull();
   expect(parseNotificationTarget("#message?room=%21example-room1234%3Achat.example&seq=0")).toBeNull();
 });
+
+it("prefetches a ciphertext sync page and serves it once to the matching session and cursor", async () => {
+  const roomId = "!example-room1234:chat.example";
+  const page = { items: [{ room_id: roomId, seq: 42, kind: "room.event", payload: { ciphertext: "sealed" } }], next_cursor: 9, has_more: false };
+  const network = vi.fn().mockImplementation(async () => Response.json(page));
+  const store = new Map<string, Response>();
+  const handlers = new Map<string, (event: object) => void>();
+  const worker = runInNewContext(readFileSync(new URL("../public/sw.js", import.meta.url), "utf8") + `
+    activePushIdentity = async () => ({ profile_id: "profile", access_token: "test-session" });
+    pushCursor = async () => ({ cursor: 8, clientProtocol: 2, minServerProtocol: 2 });
+    ({ prefetchPushSync, takePrefetchedSync });
+  `, {
+    self: { location: { origin: "https://chat.example" }, addEventListener: (name: string, listener: (event: object) => void) => handlers.set(name, listener) },
+    fetch: network, URL, crypto, TextEncoder, Headers, Response, Blob, AbortSignal,
+    caches: { open: async () => ({
+      put: async (key: string, response: Response) => { store.set(key, response.clone()); },
+      match: async (key: string) => store.get(key)?.clone(),
+      delete: async (key: string) => store.delete(key),
+    }) },
+  });
+  await worker.prefetchPushSync({ room_id: roomId, seq: 42 });
+  expect(network).toHaveBeenCalledOnce();
+  expect(network.mock.calls[0]?.[0]).toBe("/api/v1/sync?cursor=8");
+  const request = new Request("https://chat.example/api/v1/sync?cursor=8", {
+    headers: { "x-edgechat-client-protocol": "2", "x-edgechat-min-server-protocol": "2" },
+  });
+  await worker.takePrefetchedSync(request, "Bearer other-session", "8");
+  await worker.takePrefetchedSync(request, "Bearer test-session", "7");
+  expect(network).toHaveBeenCalledTimes(3);
+  expect(await (await worker.takePrefetchedSync(request, "Bearer test-session", "8")).json()).toEqual(page);
+  expect(network).toHaveBeenCalledTimes(3);
+  await worker.takePrefetchedSync(request, "Bearer test-session", "8");
+  expect(network).toHaveBeenCalledTimes(4);
+});

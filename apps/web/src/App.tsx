@@ -6,7 +6,7 @@ import type { BrowserMessagingRuntime, RuntimeSnapshot } from "@edgechat/client-
 import { applyPwaUpdate, dismissPwaUpdate, subscribePwaUpdates, type PwaUpdateState } from "@edgechat/client-runtime/pwa-lifecycle";
 import { disablePush, reconcilePush, setActivePushProfile, type PushStatus } from "@edgechat/client-runtime/push-subscription";
 import type { LocalMessage, SearchResult } from "@edgechat/db";
-import type { RoomId } from "@edgechat/protocol";
+import { MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, type RoomId } from "@edgechat/protocol";
 import { ApiClient } from "@edgechat/sync";
 import { useStore } from "zustand";
 import { bindLocalProfile, leaveLocalProfile, type LocalProfile } from "@edgechat/client-storage/local-profiles";
@@ -114,6 +114,13 @@ export function App({ profile, initialToken }: Props) {
     }
     async function openNotification(current: BrowserMessagingRuntime) {
       let knownRoom = current.rooms().some((room) => room.room_id === roomId);
+      function showRoom() {
+        if (!active) return;
+        setSearchRoomId(null);
+        setSettingsOpen(false);
+        setSelectedId(roomId);
+      }
+      if (knownRoom) showRoom();
       let window = knownRoom ? await current.messageWindow(roomId, seq) : null;
       let message = window?.messages.find((item) => Number(item.seq) === seq);
       if (!message) {
@@ -126,6 +133,7 @@ export function App({ profile, initialToken }: Props) {
           if (active) { actions.setError("此通知对应的会话已不可访问。"); consume(); }
           return;
         }
+        showRoom();
         await current.syncNow();
         window = await current.messageWindow(roomId, seq);
         message = window.messages.find((item) => Number(item.seq) === seq);
@@ -194,16 +202,27 @@ export function App({ profile, initialToken }: Props) {
       const cause = (received as CustomEvent<unknown>).detail;
       actions.setError(cause instanceof Error ? cause.message : "加密同步暂时中断");
     };
+    let lastCheckpoint: { worker: ServiceWorker; cursor: number } | undefined;
+    const syncCheckpoint = (received: Event) => {
+      const worker = navigator.serviceWorker?.controller;
+      const { cursor } = (received as CustomEvent<{ cursor: number }>).detail;
+      if (!worker || (lastCheckpoint?.worker === worker && lastCheckpoint.cursor === cursor)) return;
+      worker.postMessage({ type: "EDGECHAT_SYNC_CHECKPOINT", profileId: active.profileId, cursor,
+        clientProtocol: PROTOCOL_VERSION, minServerProtocol: MIN_SUPPORTED_PROTOCOL_VERSION });
+      lastCheckpoint = { worker, cursor };
+    };
     active.addEventListener("state", applySnapshot);
     active.addEventListener("rooms", roomsChanged);
     active.addEventListener("messages", messagesChanged);
     active.addEventListener("runtime-error", runtimeError);
+    active.addEventListener("sync-checkpoint", syncCheckpoint);
     applySnapshot();
     return () => {
       active.removeEventListener("state", applySnapshot);
       active.removeEventListener("rooms", roomsChanged);
       active.removeEventListener("messages", messagesChanged);
       active.removeEventListener("runtime-error", runtimeError);
+      active.removeEventListener("sync-checkpoint", syncCheckpoint);
     };
   }, [actions, readMessages]);
 
@@ -321,7 +340,8 @@ export function App({ profile, initialToken }: Props) {
   if (checkingSession && !sessionState) return <main className="grid min-h-dvh place-items-center bg-white text-sm text-muted" role="status">正在读取本机会话…</main>;
   if (!sessionState) return <AuthScreen profileId={profile.profile_id} api={api} core={core} onReady={authenticated} onSwitchAccount={profile.user_id ? signOut : undefined} />;
 
-  const selected = rooms.find((room) => room.room_id === selectedId) ?? null;
+  const visibleRoomId = selectedId ?? (!runtime ? notificationTarget?.roomId : null);
+  const selected = rooms.find((room) => room.room_id === visibleRoomId) ?? null;
   return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[20rem_minmax(0,1fr)]">
     <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-brand-strong/10 bg-white`}>
       <header className="flex min-h-16 min-w-0 items-center justify-between border-b border-black/5 px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top))] sm:px-4">
@@ -352,7 +372,7 @@ export function App({ profile, initialToken }: Props) {
         {rooms.length ? rooms.map((room) => <ActionButton key={room.room_id} variant="quiet" isDisabled={!runtime} onPress={() => setSelectedId(room.room_id)} className="flex min-h-16 h-auto w-full items-center justify-start gap-3 rounded-xl text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand"><IconMessageCircle className="size-5" /></span><span className="min-w-0"><strong className="block truncate text-sm text-ink">{titleForRoom(room, sessionState.session.user_id)}</strong><span className="block truncate text-xs text-muted">{room.kind === "group" ? `${room.members.length} 位成员` : "端到端加密"}</span></span></ActionButton>) : runtime && <div className="px-4 py-12 text-center"><p className="text-sm font-medium text-ink">还没有对话</p><p className="mt-1 text-xs/5 text-muted">点右上角的加号，开始一段端到端加密对话。</p></div>}
       </nav>
     </aside>
-    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
+    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header></section> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
     {newConversation && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog runtime={runtime} onClose={() => setNewConversation(false)} onCreated={(roomId) => { setNewConversation(false); setSelectedId(roomId); }} /></Suspense>}
     {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => setSearchRoomId(null)} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
     {settingsOpen && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
