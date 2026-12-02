@@ -7,11 +7,19 @@ operations and do not scale as a health check.
 
 ## Registration invitations
 
-Production uses `REGISTRATION_MODE=invite`. In the web app, sign in and open
-Settings → 注册邀请 → 创建邀请. Enter the configured `OPERATOR_TOKEN` to generate
-a link that expires in seven days and can be used once. The recipient opens the
-link with the invitation code already filled in. The app clears the token field
-on submission.
+Production uses `REGISTRATION_MODE=invite`. In the web app, open Settings →
+注册邀请 → 创建邀请. Choose 使用管理员令牌, enter the configured `OPERATOR_TOKEN`,
+then choose 绑定或替换邀请通行密钥. This binds one invitation credential to the
+signed-in account and site origin. Repeating enrollment replaces the old key.
+For subsequent invitations, select 用通行密钥生成邀请 and verify with the
+authenticator. Each assertion creates one single-use, seven-day link.
+
+The root token can still issue invites directly and works for recovery if a
+passkey is lost. To immediately revoke an account's invitation authority, send
+`DELETE /api/v1/operator/invite-passkeys` with the operator bearer token and
+a JSON body containing `user_id`. Previously issued links have their own
+expiry and revocation controls. Rotating the root token preserves enrolled keys.
+Apply migration 0057 before releasing this feature.
 
 For custom expiry or usage limits, use the CLI. The create response is the only
 place the code is returned. D1 stores its SHA-256 hash.

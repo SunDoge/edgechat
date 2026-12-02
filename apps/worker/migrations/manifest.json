@@ -224,6 +224,10 @@
     {
       "file": "0056_registration_invites.sql",
       "sha256": "901e0c0c5ea7f0875737c381cc8777124385276b504098136e5905b829a7b0ee"
+    },
+    {
+      "file": "0057_invite_passkeys.sql",
+      "sha256": "d136ec0d4ea5114d9d02853a596aa232070e506bff41bf55e095c8145707c347"
     }
   ]
 }

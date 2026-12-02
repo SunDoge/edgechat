@@ -31,7 +31,8 @@ const updateLabels = {
   error: "检查失败，请确认网络连接后重试。",
 };
 
-export function SettingsDialog({ runtime, pairingCode, pushStatus, pushBusy, onEnablePush, onDisablePush, onSignOut, onClose }: {
+export function SettingsDialog({ accessToken, runtime, pairingCode, pushStatus, pushBusy, onEnablePush, onDisablePush, onSignOut, onClose }: {
+  accessToken: string;
   runtime: BrowserMessagingRuntime;
   pairingCode: string | null;
   pushStatus: PushStatus;
@@ -93,7 +94,7 @@ export function SettingsDialog({ runtime, pairingCode, pushStatus, pushBusy, onE
               <div><p className="select-all break-all text-xs/5 text-muted">{runtime.session.device_id}</p><CopyButton value={runtime.session.device_id} label="复制当前设备 ID" /></div>
             </div>
           </details>
-          <RegistrationInvite />
+          <RegistrationInvite accessToken={accessToken} />
           <section><h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><IconDeviceLaptop className="size-4 text-brand" />账户设备</h2><div className="mt-2 divide-y divide-black/5 rounded-xl ring-1 ring-black/5">{devices.map((device) => <div key={device.device_id} className="px-3 py-2.5"><p className="text-sm font-medium text-ink">{device.display_name}{device.device_id === runtime.session.device_id ? " · 当前设备" : ""}</p><p className="truncate text-xs text-muted">{device.device_id}{device.revoked_at ? " · 已撤销" : ""}</p></div>)}</div><Suspense fallback={<p role="status" className="mt-2 text-sm text-muted">正在打开设备配对…</p>}><ApproveDevicePairing key={pairingCode ?? ""} runtime={runtime} initialCode={pairingCode ?? ""} onComplete={async () => setDevices((await runtime.api.devices()).devices)} /></Suspense></section>
           <section className="flex items-center gap-3"><IconBell className="size-5 shrink-0 text-brand" /><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold text-ink">离线通知</h2><p className="text-xs/5 text-muted">{pushLabels[pushStatus]}</p></div>{pushStatus === "on" ? <ActionButton variant="quiet" isDisabled={pushBusy} onPress={() => void onDisablePush()}>关闭</ActionButton> : <ActionButton isDisabled={pushBusy || pushStatus === "unsupported" || pushStatus === "blocked"} onPress={() => void onEnablePush()}>开启</ActionButton>}</section>
           <section className="flex items-center gap-3"><IconDeviceLaptop className="size-5 shrink-0 text-brand" /><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold text-ink">保护本机记录</h2><p className="text-xs/5 text-muted">{persistent === true ? "浏览器已授予持久存储" : persistent === false ? "浏览器仍可能在空间不足时清理记录" : "正在检查…"}</p></div>{persistent === false && <ActionButton variant="quiet" isDisabled={storageBusy} onPress={() => void protectStorage()}>申请保护</ActionButton>}</section>

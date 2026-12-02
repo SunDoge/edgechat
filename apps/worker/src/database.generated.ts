@@ -364,6 +364,22 @@ export interface HistoryRepairJobs {
   updated_at: number;
 }
 
+export interface InvitePasskeyChallenges {
+  challenge: string;
+  device_id: string;
+  expires_at: number;
+  origin: string;
+  purpose: string;
+}
+
+export interface InvitePasskeys {
+  counter: number;
+  credential_id: string;
+  origin: string;
+  public_key: Buffer;
+  user_id: string;
+}
+
 export interface LoginFailureState {
   blocked_until: number | null;
   failure_count: Generated<number>;
@@ -741,6 +757,8 @@ export interface DB {
   group_hidden_members: GroupHiddenMembers;
   history_repair_attempts: HistoryRepairAttempts;
   history_repair_jobs: HistoryRepairJobs;
+  invite_passkey_challenges: InvitePasskeyChallenges;
+  invite_passkeys: InvitePasskeys;
   login_failure_state: LoginFailureState;
   message_request_rate_windows: MessageRequestRateWindows;
   message_request_reservations: MessageRequestReservations;

@@ -1,0 +1,51 @@
+// Run against a local preview configured for open registration and a test operator token.
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const origin = new URL(process.env.EDGECHAT_WEB_URL ?? "http://localhost:8787");
+assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname));
+const token = process.env.EDGECHAT_OPERATOR_TOKEN;
+assert.ok(token, "Set the local test operator token");
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true,
+    hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  await page.goto(origin.href);
+  await page.getByLabel("显示名称").fill("邀请管理员");
+  await page.getByRole("button", { name: "创建账户" }).click();
+  const identity = page.locator('header p[title^="@"]');
+  await identity.waitFor();
+  const userId = await identity.getAttribute("title");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "创建邀请" }).click();
+  const issue = page.getByRole("button", { name: "用通行密钥生成邀请" });
+  await issue.click();
+  await page.getByText("请先用管理员令牌绑定邀请通行密钥。").waitFor();
+  await page.getByRole("button", { name: "使用管理员令牌" }).click();
+  const enroll = page.getByRole("button", { name: "绑定或替换邀请通行密钥" });
+  await page.getByLabel("管理员令牌").fill("invalid");
+  await enroll.click();
+  await page.getByText("授权失败，请检查凭证后重试。").waitFor();
+  await page.getByLabel("管理员令牌").fill(token);
+  await enroll.click();
+  await page.getByText("邀请通行密钥已绑定").waitFor();
+  const signedRequest = page.waitForRequest(req => req.url().endsWith("/invite-passkey/issue"));
+  await issue.click();
+  await page.getByRole("button", { name: "复制注册链接" }).waitFor();
+  const request = await signedRequest;
+  const headers = await request.allHeaders();
+  assert.equal(headers["x-edgechat-operator"], undefined);
+  const replay = await page.request.post(request.url(), { headers, data: request.postData() });
+  assert.equal(replay.status(), 403);
+  const revoke = await page.request.delete(new URL("/api/v1/operator/invite-passkeys", origin).href,
+    { headers: { authorization: `Bearer ${token}` }, data: { user_id: userId } });
+  assert.ok(revoke.ok());
+  await issue.click();
+  await page.getByText("请先用管理员令牌绑定邀请通行密钥。").waitFor();
+  console.log("Invitation enrollment, issuance, replay rejection and revocation passed");
+} finally { await browser.close(); }

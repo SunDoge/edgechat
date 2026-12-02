@@ -1,3 +1,4 @@
+import { invitePasskeyOptions, verifyInvitePasskey } from "./invite-passkeys";
 import { canonicalDraftEnvelopeBytes, canonicalEventBytes, currentServerProtocol, deviceSessionProofBytes, isClientEventEnvelope, isNamespacedRoomId, isNamespacedUserId, isRoomEventEnvelope, MAX_ATTACHMENT_CIPHERTEXT_BYTES, MAX_EVENT_CIPHERTEXT_LENGTH, MAX_MESSAGE_ATTACHMENTS, MIN_SUPPORTED_PROTOCOL_VERSION, normalizeLocalUserId, PROTOCOL_VERSION, roomEventTypes, type ClientEvent, type Device, type DeviceSessionChallenge, type DraftEnvelope, type EventAcceptanceReceipt, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type UserId, type UserProfile } from "@edgechat/protocol";
 import { batch } from "@sundoge/kysely-d1";
 import { WorkerEntrypoint } from "cloudflare:workers";
@@ -477,10 +478,10 @@ async function storageUsage(env: Env, auth: AuthContext): Promise<Response> {
     remaining_events: Math.max(0, limits.events - value.event_count), quota_source: limits.source });
 }
 
-async function requireOperator(request: Request, env: Env): Promise<void> {
+async function requireOperator(request: Request, env: Env, headerName = "authorization"): Promise<void> {
   const configured = env.OPERATOR_TOKEN;
   if (!configured || configured.length < 32) throw new HttpError(503, "Operator API is not configured", "operator_unavailable");
-  const header = request.headers.get("authorization");
+  const header = request.headers.get(headerName);
   const provided = header?.startsWith("Bearer ") ? header.slice(7) : "";
   const encoder = new TextEncoder();
   const [configuredHash, providedHash] = await Promise.all([
@@ -506,6 +507,10 @@ async function operatorCreateRegistrationInvite(request: Request, env: Env): Pro
   if (maxUses > 1_000) throw new HttpError(400, "max_uses cannot exceed 1000", "invalid_input");
   const expiresAt = body.expires_at === undefined || body.expires_at === null ? null : requiredPositiveSafeInteger(body, "expires_at");
   if (expiresAt !== null && expiresAt <= Date.now()) throw new HttpError(400, "expires_at must be in the future", "invalid_input");
+  return createRegistrationInvite(env, label, maxUses, expiresAt);
+}
+
+async function createRegistrationInvite(env: Env, label: string, maxUses: number, expiresAt: number | null) {
   const code = `ec_${randomId(32)}`;
   const inviteId = `invite_${randomId(18)}`;
   const createdAt = Date.now();
@@ -5974,6 +5979,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (path === "/api/v1/operator/reports" && request.method === "GET") return operatorReports(url, env);
     if (path === "/api/v1/operator/appeals" && request.method === "GET") return operatorAppeals(url, env);
     if (path === "/api/v1/operator/login-locks" && request.method === "GET") return operatorLoginLocks(url, env);
+    if (path === "/api/v1/operator/invite-passkeys" && request.method === "DELETE") {
+      const body = await readJson(request, 2048);
+      await createDatabase(env.DB).deleteFrom("invite_passkeys").where("user_id", "=", stringField(body, "user_id", 320)).execute();
+      return json({ revoked: true });
+    }
     if (path === "/api/v1/operator/invites" && request.method === "GET") return operatorRegistrationInvites(env);
     if (path === "/api/v1/operator/invites" && request.method === "POST") return operatorCreateRegistrationInvite(request, env);
     const reportResolution = path.match(/^\/api\/v1\/operator\/reports\/([^/]+)$/);
@@ -6017,6 +6027,15 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/api/v1/account/deletion" && request.method === "POST") return requestAccountDeletion(request, env, auth);
   if (path === "/api/v1/account/deletion" && request.method === "GET") return accountDeletionStatus(env, auth);
   if (auth.accountDeletionRequested) throw new HttpError(409, "Account deletion is in progress", "account_deletion_pending");
+  const inviteKey = path.match(/^\/api\/v1\/invite-passkey\/(enroll|issue)(\/options)?$/);
+  if (inviteKey && request.method === "POST") {
+    requireUser(auth);
+    const purpose = inviteKey[1] === "enroll" ? "enroll" : "issue";
+    if (purpose === "enroll") await requireOperator(request, env, "x-edgechat-operator");
+    if (inviteKey[2]) return invitePasskeyOptions(request, env, auth, purpose);
+    await verifyInvitePasskey(request, env, auth, purpose);
+    return purpose === "enroll" ? json({ enrolled: true }) : createRegistrationInvite(env, "", 1, Date.now() + 7 * 86_400_000);
+  }
   if (path === "/api/v1/account-removals" && request.method === "GET") return accountRemovalTasks(env, auth);
   if (path === "/api/v1/account/password" && request.method === "PUT") return changePassword(request, env, auth);
   if (path === "/api/v1/passkeys" && request.method === "GET") { requireUser(auth); return listPasskeys(env, auth); }

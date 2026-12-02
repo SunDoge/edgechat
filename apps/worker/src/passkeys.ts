@@ -26,7 +26,7 @@ export type PasskeyAuthentication = {
   device: Record<string, unknown>;
 };
 
-function relyingParty(request: Request): { rpID: string; origin: string } {
+export function relyingParty(request: Request): { rpID: string; origin: string } {
   const url = new URL(request.url);
   if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
     throw new HttpError(400, "Passkeys require a secure origin", "passkey_secure_origin_required");

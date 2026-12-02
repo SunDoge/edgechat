@@ -16,7 +16,7 @@ it("creates and copies a single-use invite and clears the operator token", async
   vi.stubGlobal("fetch", fetchInvite);
   const user = userEvent.setup();
 
-  render(<RegistrationInvite />);
+  render(<RegistrationInvite accessToken="test-session" />);
   await user.click(screen.getByRole("button", { name: "创建邀请" }));
   const token = screen.getByLabelText("管理员令牌") as HTMLInputElement;
   await user.type(token, "operator-secret");
@@ -46,7 +46,7 @@ it("creates and copies a single-use invite and clears the operator token", async
 it("shows an authentication error without exposing an invite link", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
   const user = userEvent.setup();
-  render(<RegistrationInvite />);
+  render(<RegistrationInvite accessToken="test-session" />);
   await user.click(screen.getByRole("button", { name: "创建邀请" }));
   await user.type(screen.getByLabelText("管理员令牌"), "invalid-token");
   await user.click(screen.getByRole("button", { name: "生成注册链接" }));
