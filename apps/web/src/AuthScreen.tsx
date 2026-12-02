@@ -6,6 +6,7 @@ import { ApiError, type ApiClient } from "@edgechat/sync";
 import { loadIdentity } from "@edgechat/client-storage/vault";
 import { authenticate, continueDeviceSession, normalizeAccountIdentifier, validateAuthDraft, type AuthMode, type AuthResult } from "./auth-model";
 import { ActionButton, TextInput } from "./ui";
+import { parseRegistrationInviteHash } from "./registration-link";
 const DevicePairing = lazy(() => import("./DevicePairing").then(({ DevicePairing }) => ({ default: DevicePairing })));
 
 type Props = {
@@ -20,7 +21,7 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
   const [pairing, setPairing] = useState(false);
   const [mode, setMode] = useState<AuthMode>("register");
   const [displayName, setDisplayName] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [inviteCode, setInviteCode] = useState(() => parseRegistrationInviteHash(location.hash) ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,9 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
     setBusy(true); setError("");
     try {
       await onReady(await authenticate({ mode, profileId, displayName, inviteCode, username, password, api, core }));
+      if (mode === "register" && parseRegistrationInviteHash(location.hash)) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+      }
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "invalid_invite") setError("邀请码无效、已过期或已用完");
       else if (cause instanceof ApiError && cause.code === "registration_closed") setError("这个服务器暂未开放注册");

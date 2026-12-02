@@ -7,8 +7,14 @@ operations and do not scale as a health check.
 
 ## Registration invitations
 
-Production uses `REGISTRATION_MODE=invite`. Create a code and copy its plaintext
-value from this one response; D1 stores only its SHA-256 hash:
+Production uses `REGISTRATION_MODE=invite`. In the web app, sign in and open
+Settings → 注册邀请 → 创建邀请. Enter the configured `OPERATOR_TOKEN` to generate
+a link that expires in seven days and can be used once. The recipient opens the
+link with the invitation code already filled in. The app clears the token field
+on submission.
+
+For custom expiry or usage limits, use the CLI. The create response is the only
+place the code is returned. D1 stores its SHA-256 hash.
 
 ```bash
 EDGECHAT_URL=https://chat.example.com \
