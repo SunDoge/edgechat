@@ -258,6 +258,12 @@ export class ApiClient {
   }
   deviceLinkPreview(linkId: string) { return this.request<DeviceLinkPreview>(`/api/v1/device-links/${encodeURIComponent(linkId)}`); }
   deviceLinkPreviewByCode(code: string) { return this.request<DeviceLinkPreview>(`/api/v1/device-links/code/${encodeURIComponent(code)}`); }
+  pairingPasskeyOptions(linkId: string) {
+    return this.request<Record<string, unknown>>(`/api/v1/device-links/${encodeURIComponent(linkId)}/passkey/options`, { method: "POST" });
+  }
+  approvePairingWithPasskey(linkId: string, response: unknown) {
+    return this.request(`/api/v1/device-links/${encodeURIComponent(linkId)}/passkey`, { method: "POST", body: JSON.stringify({ response }) });
+  }
   approveDeviceLink(linkId: string) { return this.request<{ link_id: string; status: DeviceLinkStatus["status"]; required_packages: number; expires_at: number }>(`/api/v1/device-links/${encodeURIComponent(linkId)}`, { method: "POST" }); }
   cancelApprovedDeviceLink(linkId: string) { return this.request<void>(`/api/v1/device-links/${encodeURIComponent(linkId)}`, { method: "DELETE" }); }
   uploadDeviceLinkAccountCredential(linkId: string, envelope: string) { return this.request<{ ready: true; source_device_id: string }>(`/api/v1/device-links/${encodeURIComponent(linkId)}/account-credential`, { method: "PUT", body: JSON.stringify({ envelope }) }); }

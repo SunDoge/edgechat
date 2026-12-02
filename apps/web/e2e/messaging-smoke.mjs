@@ -141,6 +141,16 @@ try {
   await preview.waitFor({ state: "hidden" });
   assert.equal(await thumbnail.evaluate((button) => document.activeElement === button), true);
 
+  const authenticator = await bob.page.context().newCDPSession(bob.page);
+  await authenticator.send("WebAuthn.enable");
+  await authenticator.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+    automaticPresenceSimulation: true, isUserVerified: true,
+  } });
+  await bob.page.getByRole("button", { name: "设置", exact: true }).click();
+  await bob.page.getByRole("button", { name: "添加账户通行密钥" }).click();
+  await bob.page.getByText(/账户通行密钥已添加/).waitFor();
+  await bob.page.getByRole("button", { name: "关闭设置" }).click();
   await bob.page.getByRole("button", { name: "已保存消息" }).click();
   await bob.page.getByRole("heading", { name: "已保存消息" }).waitFor({ timeout: 20_000 });
   const savedText = `Saved locally ${Date.now()}`;
@@ -164,7 +174,6 @@ try {
   assert.match(code ?? "", /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
   await bob.page.evaluate((id) => { location.hash = `pair-device=${id}`; }, linkId);
   await bob.page.getByText("已读取配对二维码", { exact: true }).waitFor();
-  await bob.page.getByRole("button", { name: "查看配对请求" }).click();
   await bob.page.getByText(/ · Chrome$/).last().waitFor();
   await bob.page.getByRole("button", { name: "手动输入配对码" }).click();
   const pairingInput = bob.page.getByLabel("新设备配对码");
@@ -175,14 +184,15 @@ try {
     input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   }, code.toLowerCase());
   assert.equal(await pairingInput.inputValue(), code.replace("-", ""));
+  const previewRequest = bob.page.waitForRequest(req => req.url().includes("/device-links/code/"));
   await bob.page.getByRole("button", { name: "查看配对请求" }).click();
-  await bob.page.getByRole("button", { name: "指纹一致，批准设备" }).click();
+  const plainApproval = await bob.page.request.post(`${baseUrl}/api/v1/device-links/${linkId}`, {
+    headers: { authorization: (await (await previewRequest).allHeaders()).authorization },
+  });
+  assert.equal(plainApproval.status(), 409);
+  await bob.page.getByRole("button", { name: "指纹一致，用通行密钥批准" }).click();
   await bob.page.getByText(/设备已批准/).waitFor({ timeout: 30_000 });
   await bob.page.getByRole("button", { name: "关闭设置" }).click();
-  await linked.reload();
-  await linked.getByRole("button", { name: "添加这台设备到已有账户" }).click();
-  assert.equal(await linked.locator("code").first().textContent(), code);
-  await linked.getByRole("button", { name: "检查配对进度" }).click();
   const linkedIdentity = linked.locator('header p[title^="@"]');
   await linkedIdentity.waitFor({ timeout: 30_000 });
   assert.equal(await linkedIdentity.getAttribute("title"), bob.userId);
@@ -260,6 +270,12 @@ try {
   await bob.page.unroute(syncRequests);
   await conversation.getByText("服务器连接正常", { exact: true }).waitFor({ timeout: 20_000 });
 
+  await bob.page.setViewportSize({ width: 1024, height: 768 });
+  await bob.page.getByRole("button", { name: "设置", exact: true }).click();
+  await bob.page.getByRole("button", { name: "退出登录" }).click();
+  await bob.page.getByText("登录", { exact: true }).first().click();
+  await bob.page.getByRole("button", { name: /用通行密钥登录/ }).click();
+  await bob.page.locator('header p[title^="@"]').waitFor();
   const secondTab = await bob.page.context().newPage();
   await secondTab.goto(baseUrl);
   await secondTab.getByRole("heading", { name: "EdgeChat 已在另一个标签页打开" }).waitFor();

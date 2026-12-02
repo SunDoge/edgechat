@@ -195,6 +195,11 @@ export class BrowserMessagingRuntime extends EventTarget {
       await this.api.approveDeviceLink(linkId);
       view = await this.api.deviceLinkPreview(linkId);
     }
+    // The new PWA supplies additional packages while its pairing screen is open.
+    for (let retry = 0; view.status === "awaiting_packages" && retry < 12; retry++) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      view = await this.api.deviceLinkPreview(linkId);
+    }
     if (view.status === "awaiting_packages") return false;
     if (!["approved", "complete", "claimed"].includes(view.status)) throw new Error("配对请求已失效");
     if (view.status !== "claimed") await transferHistory(view, this.identity, await this.archiveCache.entries().catch(() => []));

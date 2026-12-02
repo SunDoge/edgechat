@@ -96,7 +96,7 @@ export async function passkeyRegistrationOptions(request: Request, env: Env, aut
   const { rpID, origin } = relyingParty(request); const challenge = randomId(32); const challengeId = randomId(18); const now = Date.now();
   const options = await generateRegistrationOptions({
     rpName: "EdgeChat", rpID, userName: user.user_id, userDisplayName: user.display_name,
-    userID: fromB64url(webauthnUserId), challenge, timeout: CHALLENGE_MS, attestationType: "none",
+    userID: fromB64url(webauthnUserId), challenge: fromB64url(challenge), timeout: CHALLENGE_MS, attestationType: "none",
     excludeCredentials: existing.map((item) => ({ id: item.credential_id, transports: JSON.parse(item.transports) as string[] })),
     authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
     supportedAlgorithmIDs: [ES256],
@@ -139,7 +139,7 @@ export async function registerPasskey(request: Request, env: Env, auth: AuthCont
 export async function passkeyAuthenticationOptions(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request, 2_048); const userId = normalizeUserId(stringField(body, "user_id", 128), env);
   const { rpID, origin } = relyingParty(request); const challenge = randomId(32); const challengeId = randomId(18); const now = Date.now();
-  const options = await generateAuthenticationOptions({ rpID, challenge, timeout: CHALLENGE_MS, userVerification: "required" });
+  const options = await generateAuthenticationOptions({ rpID, challenge: fromB64url(challenge), timeout: CHALLENGE_MS, userVerification: "required" });
   const user = await createDatabase(env.DB).selectFrom("users as u").innerJoin("passkeys as p", "p.user_id", "u.user_id")
     .select("u.user_id").where("u.user_id", "=", userId).where("u.deletion_requested_at", "is", null).where("u.deleted_at", "is", null).limit(1).executeTakeFirst();
   if (user) await saveChallenge(env, { challengeId, userId, deviceId: null, purpose: "authenticate", displayName: null, challenge, rpID, origin, now });
@@ -158,27 +158,11 @@ export async function authenticatePasskey(request: Request, env: Env): Promise<P
   const pending = await db.selectFrom("passkey_challenges").selectAll().where("challenge_id", "=", challengeId)
     .where("user_id", "=", userId).where("purpose", "=", "authenticate")
     .where("challenge_hash", "=", await sha256(challenge)).where("expires_at", ">", now).executeTakeFirst();
-  const credentialId = typeof response.id === "string" && response.id.length <= 1024 ? response.id : "";
-  const key = pending ? await db.selectFrom("passkeys").selectAll().where("credential_id", "=", credentialId).where("user_id", "=", userId).executeTakeFirst() : null;
-  if (!pending || !key) throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response");
-  let verification;
-  try {
-    verification = await verifyAuthenticationResponse({
-      response, expectedChallenge: challenge, expectedOrigin: pending.origin, expectedRPID: pending.rp_id,
-      credential: { id: key.credential_id, publicKey: new Uint8Array(key.public_key), counter: key.counter, transports: JSON.parse(key.transports) as string[] },
-      requireUserVerification: true,
-    });
-  } catch { throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response"); }
-  if (!verification.verified) throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response");
+  if (!pending || pending.origin !== relyingParty(request).origin) throw new HttpError(401, "Invalid challenge", "invalid_passkey_challenge");
+  await verifyAccountAssertion(env, userId, response, challenge, pending.origin, pending.rp_id);
   const consumed = await db.deleteFrom("passkey_challenges").where("challenge_id", "=", challengeId)
     .where("challenge_hash", "=", await sha256(challenge)).where("expires_at", ">", Date.now()).executeTakeFirst();
   if (consumed.numDeletedRows !== 1n) throw new HttpError(401, "Passkey challenge is invalid or expired", "invalid_passkey_challenge");
-  let update = db.updateTable("passkeys").set({ counter: verification.authenticationInfo.newCounter,
-    backed_up: verification.authenticationInfo.credentialBackedUp ? 1 : 0, last_used_at: now })
-    .where("credential_id", "=", key.credential_id).where("user_id", "=", userId);
-  if (key.counter !== 0 || verification.authenticationInfo.newCounter !== 0) update = update.where("counter", "=", key.counter);
-  const updated = await update.executeTakeFirst();
-  if (updated.numUpdatedRows !== 1n) throw new HttpError(401, "Passkey counter changed concurrently", "invalid_passkey_response");
   const user = await db.selectFrom("users").select(["user_id", "display_name", "avatar_id", "account_mode"])
     .where("user_id", "=", userId).where("deletion_requested_at", "is", null).where("deleted_at", "is", null).executeTakeFirst();
   if (!user) throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response");
@@ -204,4 +188,49 @@ export async function deletePasskey(request: Request, env: Env, auth: AuthContex
 export async function cleanupExpiredPasskeyChallenges(env: Env, now = Date.now()): Promise<number> {
   const result = await createDatabase(env.DB).deleteFrom("passkey_challenges").where("expires_at", "<=", now).executeTakeFirst();
   return Number(result.numDeletedRows);
+}
+
+async function verifyAccountAssertion(env: Env, userId: string, response: AuthenticationResponseJSON, challenge: string, origin: string, rpID: string) {
+  const db = createDatabase(env.DB);
+  const credentialId = typeof response.id === "string" && response.id.length <= 1024 ? response.id : "";
+  const key = await db.selectFrom("passkeys").selectAll().where("credential_id", "=", credentialId).where("user_id", "=", userId).executeTakeFirst();
+  if (!key) throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response");
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: rpID,
+      credential: { id: key.credential_id, publicKey: new Uint8Array(key.public_key), counter: key.counter, transports: JSON.parse(key.transports) as string[] },
+      requireUserVerification: true,
+    });
+  } catch { throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response"); }
+  if (!verification.verified) throw new HttpError(401, "Passkey authentication failed", "invalid_passkey_response");
+  let update = db.updateTable("passkeys").set({ counter: verification.authenticationInfo.newCounter,
+    backed_up: verification.authenticationInfo.credentialBackedUp ? 1 : 0, last_used_at: Date.now() })
+    .where("credential_id", "=", key.credential_id).where("user_id", "=", userId);
+  if (key.counter !== 0 || verification.authenticationInfo.newCounter !== 0) update = update.where("counter", "=", key.counter);
+  const updated = await update.executeTakeFirst();
+  if (updated.numUpdatedRows !== 1n) throw new HttpError(401, "Passkey counter changed concurrently", "invalid_passkey_response");
+}
+
+export async function pairingPasskey(request: Request, env: Env, auth: AuthContext, linkId: string, optionsOnly: boolean) {
+  const db = createDatabase(env.DB);
+  const { origin, rpID } = relyingParty(request);
+  const target = await db.selectFrom("device_links").select(["device_id", "signing_key", "encryption_key"])
+    .where("link_id", "=", linkId).where("status", "=", "pending").where("expires_at", ">", Date.now()).executeTakeFirst();
+  if (!target) throw new HttpError(409, "Device link expired or approved", "device_link_not_pending");
+  const targetHash = await sha256(JSON.stringify([auth.userId, linkId, target.device_id, target.signing_key, target.encryption_key]));
+  if (optionsOnly) {
+    const keys = await db.selectFrom("passkeys").select("credential_id").where("user_id", "=", auth.userId).execute();
+    if (!keys.length) throw new HttpError(404, "No account passkey", "passkey_missing");
+    const options = await generateAuthenticationOptions({ rpID, userVerification: "required", timeout: CHALLENGE_MS,
+      allowCredentials: keys.map(key => ({ id: key.credential_id })) });
+    const row = { device_id: auth.deviceId, target_hash: targetHash, origin, challenge: options.challenge, expires_at: Date.now() + CHALLENGE_MS };
+    await db.insertInto("pairing_passkey_challenges").values(row).onConflict(c => c.column("device_id").doUpdateSet(row)).execute();
+    return json(options);
+  }
+  const body = await readJson(request, 128_000);
+  const pending = await db.deleteFrom("pairing_passkey_challenges").where("device_id", "=", auth.deviceId)
+    .where("target_hash", "=", targetHash).where("origin", "=", origin).where("expires_at", ">", Date.now()).returning("challenge").executeTakeFirst();
+  if (!pending) throw new HttpError(403, "Pairing challenge expired", "invalid_passkey_challenge");
+  await verifyAccountAssertion(env, auth.userId, responseObject(body) as unknown as AuthenticationResponseJSON, pending.challenge, origin, rpID);
 }

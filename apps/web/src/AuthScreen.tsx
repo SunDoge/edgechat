@@ -4,7 +4,8 @@ import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import type { WebCryptoMessagingCore } from "@edgechat/messaging-core";
 import { ApiError, type ApiClient } from "@edgechat/sync";
 import { loadIdentity } from "@edgechat/client-storage/vault";
-import { authenticate, continueDeviceSession, normalizeAccountIdentifier, validateAuthDraft, type AuthMode, type AuthResult } from "./auth-model";
+import { listLocalProfiles, activateLocalProfile, bindLocalProfile, type LocalProfile } from "@edgechat/client-storage/local-profiles";
+import { loginPairedDevice, authenticate, continueDeviceSession, normalizeAccountIdentifier, validateAuthDraft, type AuthMode, type AuthResult } from "./auth-model";
 import { ActionButton, TextInput } from "./ui";
 import { parseRegistrationInviteHash } from "./registration-link";
 const DevicePairing = lazy(() => import("./DevicePairing").then(({ DevicePairing }) => ({ default: DevicePairing })));
@@ -18,6 +19,24 @@ type Props = {
 };
 
 export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: Props) {
+  const [profiles, setProfiles] = useState<LocalProfile[]>([]);
+  useEffect(() => { void listLocalProfiles().then(items => setProfiles(items.filter(item => item.user_id))).catch(() => {}); }, []);
+  async function passkeyLogin(profile: LocalProfile) {
+    if (!profile.user_id || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await loginPairedDevice(profile.profile_id, profile.user_id, api, core);
+      if (profile.profile_id === profileId) await onReady(result);
+      else {
+        result.mls.destroy();
+        await bindLocalProfile(profile.profile_id, { ...result.session, access_token: result.token });
+        await activateLocalProfile(profile.profile_id);
+        location.reload();
+      }
+    } catch { setError("通行密钥登录未完成。请使用此账户绑定的通行密钥。"); }
+    finally { setBusy(false); }
+  }
   const [pairing, setPairing] = useState(false);
   const [mode, setMode] = useState<AuthMode>("register");
   const [displayName, setDisplayName] = useState("");
@@ -82,6 +101,7 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
         {(["register", "login"] as const).map((value) => <ToggleButton key={value} id={value} className="h-9 rounded-md text-sm font-medium text-muted outline-none selected:bg-white selected:text-ink selected:shadow-sm focus-visible:ring-2 focus-visible:ring-brand">{value === "register" ? "注册" : "登录"}</ToggleButton>)}
       </ToggleButtonGroup>
       <div className="mb-7"><h1 className="text-2xl font-semibold tracking-tight text-ink">{mode === "register" ? "创建账户" : "欢迎回来"}</h1><p className="mt-2 text-sm/6 text-muted">消息和密钥只在你的设备上解密。</p></div>
+      {mode === "login" && window.PublicKeyCredential && profiles.map(profile => <ActionButton key={profile.profile_id} className="mb-2 w-full" isDisabled={busy} onPress={() => void passkeyLogin(profile)}>用通行密钥登录 · {profile.display_name}</ActionButton>)}
       {mode === "login" && deviceAvailable && <ActionButton isDisabled={busy} onPress={() => void continueHere()} className="mb-5 w-full">在这台设备继续</ActionButton>}
       <form className="grid gap-5" onSubmit={submit}>
         {mode === "register"

@@ -112,3 +112,16 @@ export async function continueDeviceSession(input: {
   const mls = await OpenMlsMessagingCore.create(identity.deviceId, identity.mlsState);
   return { session, identity, token: session.access_token, mls };
 }
+
+export async function loginPairedDevice(profileId: string, userId: string, api: ApiClient, core: WebCryptoMessagingCore): Promise<AuthResult> {
+  const identity = await loadIdentity(profileId);
+  if (!identity?.deviceCredential || !identity.mlsState) throw new Error("请先在旧设备上批准这台设备");
+  const { assertWithPasskey } = await import("./account-passkeys");
+  const pending = await api.passkeyAuthenticationOptions(userId);
+  const response = await assertWithPasskey(pending.options);
+  const { stored, device, mls } = await prepareDevice(profileId, core);
+  try {
+    const session = await api.loginWithPasskey({ user_id: userId, challenge_id: pending.challenge_id, challenge: pending.challenge, response, device });
+    return { session, identity: stored, token: session.access_token, mls };
+  } catch (error) { mls.destroy(); throw error; }
+}

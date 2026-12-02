@@ -428,6 +428,14 @@ export interface OperatorReportActions {
   resolution: string;
 }
 
+export interface PairingPasskeyChallenges {
+  challenge: string;
+  device_id: string;
+  expires_at: number;
+  origin: string;
+  target_hash: string;
+}
+
 export interface PasskeyChallenges {
   challenge_hash: string;
   challenge_id: string;
@@ -765,6 +773,7 @@ export interface DB {
   operator_appeal_actions: OperatorAppealActions;
   operator_login_unlock_actions: OperatorLoginUnlockActions;
   operator_report_actions: OperatorReportActions;
+  pairing_passkey_challenges: PairingPasskeyChallenges;
   passkey_challenges: PasskeyChallenges;
   passkeys: Passkeys;
   pending_r2_writes: PendingR2Writes;

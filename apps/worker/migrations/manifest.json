@@ -228,6 +228,10 @@
     {
       "file": "0057_invite_passkeys.sql",
       "sha256": "d136ec0d4ea5114d9d02853a596aa232070e506bff41bf55e095c8145707c347"
+    },
+    {
+      "file": "0058_pairing_passkey_challenges.sql",
+      "sha256": "b68e20d7e3e367b0ac7a1f64b706e306a86fc829f855eaf467e3b39e84c40fac"
     }
   ]
 }

@@ -445,6 +445,32 @@ it("creates an opaque account from a nickname and persists only credential hashe
   expect((await env.ARCHIVE.list()).objects.length).toBe(r2Before);
 });
 
+it("binds passkey approvals to the pending device link and rejects unsigned approval", async () => {
+  const account = await registerOpaque("Pairing", await device(crypto.randomUUID()));
+  const headers = { authorization: `Bearer ${account.access_token}`, "content-type": "application/json" };
+  await env.DB.prepare("INSERT INTO passkeys (credential_id,user_id,display_name,public_key,counter,transports,device_type,backed_up,created_at) VALUES (?,?,?,X'00',0,'[]','singleDevice',0,?)")
+    .bind("pairing-test-key", account.user_id, "Test", Date.now()).run();
+  async function createLink() {
+    const target = await device(crypto.randomUUID());
+    const reply = await SELF.fetch("https://edgechat.test/api/v1/device-links", { method: "POST", headers,
+      body: JSON.stringify({ ...target.body, mls_key_packages: ["L".repeat(120)] }) });
+    expect(reply.status).toBe(201);
+    const { link_id } = await reply.json() as { link_id: string };
+    return `https://edgechat.test/api/v1/device-links/${link_id}`;
+  }
+  const first = await createLink();
+  const other = await createLink();
+  expect((await SELF.fetch(first, { method: "POST", headers })).status).toBe(409);
+  expect((await SELF.fetch(first + "/passkey/options", { method: "POST", headers })).status).toBe(200);
+  const signed = { method: "POST", headers, body: JSON.stringify({ response: { id: "pairing-test-key" } }) };
+  const mismatch = await SELF.fetch(other + "/passkey", signed);
+  expect(await mismatch.json()).toMatchObject({ code: "invalid_passkey_challenge" });
+  const invalid = await SELF.fetch(first + "/passkey", signed);
+  expect(await invalid.json()).toMatchObject({ code: "invalid_passkey_response" });
+  const replay = await SELF.fetch(first + "/passkey", signed);
+  expect(await replay.json()).toMatchObject({ code: "invalid_passkey_challenge" });
+});
+
 it("requires a target-device envelope before an opaque account can claim a linked device", async () => {
   const r2Before = (await env.ARCHIVE.list()).objects.length;
   const source = await device(`opaque-link-source-${crypto.randomUUID()}`);

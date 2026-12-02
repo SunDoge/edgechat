@@ -13,7 +13,7 @@ import { eventReceiptKeyStatus, repairReceiptsEnabled, verifyAcceptanceReceipt }
 import { cleanupLoginFailureState, clearLoginFailures, limitAuthenticatedRequest, limitUnauthenticatedIpRequest, limitUnauthenticatedRequest, loginTemporarilyBlocked, recordLoginFailure } from "./abuse";
 import { logSecurityEvent } from "./security-events";
 import { ObjectStoreChecksumMismatchError, objectStore, type ObjectStoreObject } from "./object-store";
-import { authenticatePasskey, cleanupExpiredPasskeyChallenges, deletePasskey, listPasskeys, passkeyAuthenticationOptions, passkeyRegistrationOptions, registerPasskey } from "./passkeys";
+import { pairingPasskey, authenticatePasskey, cleanupExpiredPasskeyChallenges, deletePasskey, listPasskeys, passkeyAuthenticationOptions, passkeyRegistrationOptions, registerPasskey } from "./passkeys";
 import type { AppendEventResult } from "./room-do";
 export { RoomDurableObject } from "./room-do";
 
@@ -2753,11 +2753,13 @@ async function materializeDeviceLink(env: Env, linkId: string): Promise<void> {
   }
 }
 
-async function approveDeviceLink(env: Env, auth: AuthContext, linkId: string): Promise<Response> {
+async function approveDeviceLink(env: Env, auth: AuthContext, linkId: string, verified = false): Promise<Response> {
   requireUser(auth);
   const db = createDatabase(env.DB); const now = Date.now();
-  const updated = await db.updateTable("device_links").set({ user_id: auth.userId, approved_by_device_id: auth.deviceId, status: "awaiting_packages", expires_at: now + DEVICE_LINK_APPROVED_MS, updated_at: now })
-    .where("link_id", "=", linkId).where("status", "=", "pending").where("expires_at", ">", now).executeTakeFirst();
+  let approval = db.updateTable("device_links").set({ user_id: auth.userId, approved_by_device_id: auth.deviceId, status: "awaiting_packages", expires_at: now + DEVICE_LINK_APPROVED_MS, updated_at: now })
+    .where("link_id", "=", linkId).where("status", "=", "pending").where("expires_at", ">", now);
+  if (!verified) approval = approval.where(eb => eb.not(eb.exists(eb.selectFrom("passkeys").select("credential_id").where("user_id", "=", auth.userId))));
+  const updated = await approval.executeTakeFirst();
   if (updated.numUpdatedRows !== 1n) throw new HttpError(409, "Device link is no longer pending", "device_link_not_pending");
   await materializeDeviceLink(env, linkId);
   const link = await db.selectFrom("device_links").select(["status", "required_packages", "expires_at"]).where("link_id", "=", linkId).executeTakeFirstOrThrow();
@@ -6085,6 +6087,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/api/v1/devices" && request.method === "POST") { requireUser(auth); return registerDevice(request, env, auth); }
   const devicePairingCode = path.match(/^\/api\/v1\/device-links\/code\/([2-9A-HJ-NP-Z]{8})$/);
   if (devicePairingCode && request.method === "GET") return previewDevicePairingCode(request, env, auth, devicePairingCode[1]!);
+  const pairingAssertion = path.match(/^\/api\/v1\/device-links\/([^/]+)\/passkey(\/options)?$/);
+  if (pairingAssertion && request.method === "POST") {
+    requireUser(auth);
+    const linkId = decodeURIComponent(pairingAssertion[1]);
+    const options = await pairingPasskey(request, env, auth, linkId, Boolean(pairingAssertion[2]));
+    return options ?? approveDeviceLink(env, auth, linkId, true);
+  }
   const deviceLink = path.match(/^\/api\/v1\/device-links\/([^/]+)$/);
   if (deviceLink && request.method === "GET") return previewDeviceLink(env, auth, decodeURIComponent(deviceLink[1]));
   if (deviceLink && request.method === "POST") return approveDeviceLink(env, auth, decodeURIComponent(deviceLink[1]));

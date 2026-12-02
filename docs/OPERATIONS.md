@@ -36,6 +36,19 @@ codes grant account creation only; they do not join rooms, bypass room ACLs, or
 transfer MLS keys. Existing accounts and approved device-link flows are not
 affected when registration is invitation-only or closed.
 
+## Account passkeys and device pairing
+
+Apply migration 0058 before releasing account passkey pairing. In Settings,
+choose 添加账户通行密钥 on an enrolled device. On the login screen, choose the
+saved account under 登录 and confirm with its passkey. This flow also requires
+that profile's device credential and MLS state.
+
+For a new browser, open 添加这台设备到已有账户 and scan the QR code from a
+signed-in device. Check the displayed browser and fingerprint, then approve.
+Accounts with a registered account passkey must verify it for each new
+pairing. Keep both pages open while the devices transfer encrypted history.
+The invitation passkey is a separate credential.
+
 ## Readiness snapshot and SLOs
 
 Run:

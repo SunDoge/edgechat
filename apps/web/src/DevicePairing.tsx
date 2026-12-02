@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { OTPInput } from "input-otp";
 import { renderSVG } from "uqr";
 import {
@@ -170,6 +170,28 @@ export function DevicePairing({ profileId, api, core, onReady, onBack }: {
     } finally { mls?.destroy(); setBusy(false); }
   }
 
+  useEffect(() => {
+    if (!request || busy || error) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      if (!request) return;
+      try {
+        const state = await api.deviceLinkStatus(request.link_id, request.secret);
+        if (!active) return;
+        if (["awaiting_packages", "cancelled"].includes(state.status) ||
+          (["complete", "claimed"].includes(state.status) && deviceHistoryTransferAvailable(state.history_transfer)
+            && (state.account_mode !== "opaque" || state.account_credential_ready))) {
+          void run("advance");
+          return;
+        }
+      } catch { /* The manual progress button also handles expired requests. */ }
+      if (active) timer = setTimeout(poll, 4000);
+    }
+    timer = setTimeout(poll, 4000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, request, busy, error]);
+
   return <section className="grid min-w-0 gap-4">
     <h1 className="text-2xl font-semibold text-ink">添加这台设备</h1>
     <p className="text-sm text-muted">用已登录的旧设备扫描二维码并批准。也可以复制编号，粘贴到旧设备的「设置 → 账户设备」。</p>
@@ -192,6 +214,7 @@ export function DevicePairing({ profileId, api, core, onReady, onBack }: {
 
 export function ApproveDevicePairing({ runtime, initialCode, onComplete }: { runtime: BrowserMessagingRuntime; initialCode: string; onComplete(): Promise<void> }) {
   const [code, setCode] = useState(initialCode);
+  const [requiresPasskey, setRequiresPasskey] = useState(false);
   const [preview, setPreview] = useState<DeviceLinkPreview | null>(null);
   const [fingerprint, setFingerprint] = useState("");
   const [busy, setBusy] = useState(false);
@@ -200,41 +223,63 @@ export function ApproveDevicePairing({ runtime, initialCode, onComplete }: { run
   const shortCode = normalizeShortCode(code);
   const isShort = SHORT_CODE.test(shortCode);
 
+  useEffect(() => {
+    if (!initialCode || code !== initialCode || !FULL_CODE.test(initialCode)) return;
+    let active = true;
+    setBusy(true);
+    Promise.all([runtime.api.deviceLinkPreview(initialCode), runtime.api.passkeys()])
+      .then(async ([view, keys]) => {
+        const value = await deviceFingerprint(view.signing_key, view.encryption_key);
+        if (active) { setPreview(view); setFingerprint(value); setRequiresPasskey(keys.passkeys.length > 0); }
+      }).catch(() => { if (active) setError("无法读取配对请求，请重试。"); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [runtime, initialCode, code]);
+
   async function proceed() {
     setBusy(true); setError(""); setStatus("");
     try {
       if (!preview) {
         const next = isShort ? await runtime.api.deviceLinkPreviewByCode(shortCode) : await runtime.api.deviceLinkPreview(code.trim());
+        setRequiresPasskey((await runtime.api.passkeys()).passkeys.length > 0);
         setFingerprint(await deviceFingerprint(next.signing_key, next.encryption_key));
         setPreview(next);
-      } else if (await runtime.approveLinkedDevice(preview.link_id, preview.device_id, async (view, identity, segments) => {
-        if (deviceHistoryTransferAvailable(view.history_transfer)) return;
-        const staging = deviceHistoryStagingFor(runtime.profileId);
-        const linkId = view.link_id;
-        let snapshot = await staging.sourceSnapshot(linkId);
-        let manifest = await staging.sourceManifest<DeviceHistoryManifest>(linkId);
-        if (!snapshot || !manifest) {
-          if (view.history_transfer) throw new Error("history source missing");
-          snapshot = await createDeviceHistoryBundle(await runtime.db.backupSnapshot(), await new AttachmentCiphertextCache(runtime.profileId).entries().catch(() => []), segments);
-          manifest = createDeviceHistoryManifest(snapshot.size);
-          await staging.saveSourceSnapshot(linkId, snapshot);
-          await staging.saveSourceManifest(linkId, manifest);
-        }
-        const { transfer } = await runtime.api.createDeviceLinkHistoryTransfer(linkId, manifest);
-        const uploaded = new Set([...transfer.ready_shards, ...transfer.acked_shards]);
-        for (let index = 0; index < manifest.shard_count; index++) {
-          if (uploaded.has(index)) continue;
-          const sealed = await sealDeviceHistoryShard(snapshot, manifest, index, {
-            linkId, sourceDeviceId: identity.deviceId, targetDeviceId: view.device_id,
-          }, identity, view.encryption_key);
-          await runtime.api.uploadDeviceLinkHistoryShard(linkId, index, sealed);
-        }
-        await staging.clearLink(linkId);
-      })) {
-        setPreview(null); setCode(""); setStatus("设备已批准。请回到新设备，点击「检查配对进度」。");
-        await onComplete();
       } else {
-        setStatus("请先在新设备检查配对进度，再回这里继续批准。");
+        if (requiresPasskey && preview.status === "pending") {
+          const options = await runtime.api.pairingPasskeyOptions(preview.link_id);
+          const { assertWithPasskey } = await import("./account-passkeys");
+          await runtime.api.approvePairingWithPasskey(preview.link_id, await assertWithPasskey(options));
+          setPreview(await runtime.api.deviceLinkPreview(preview.link_id));
+        }
+        if (await runtime.approveLinkedDevice(preview.link_id, preview.device_id, async (view, identity, segments) => {
+          if (deviceHistoryTransferAvailable(view.history_transfer)) return;
+          const staging = deviceHistoryStagingFor(runtime.profileId);
+          const linkId = view.link_id;
+          let snapshot = await staging.sourceSnapshot(linkId);
+          let manifest = await staging.sourceManifest<DeviceHistoryManifest>(linkId);
+          if (!snapshot || !manifest) {
+            if (view.history_transfer) throw new Error("history source missing");
+            snapshot = await createDeviceHistoryBundle(await runtime.db.backupSnapshot(), await new AttachmentCiphertextCache(runtime.profileId).entries().catch(() => []), segments);
+            manifest = createDeviceHistoryManifest(snapshot.size);
+            await staging.saveSourceSnapshot(linkId, snapshot);
+            await staging.saveSourceManifest(linkId, manifest);
+          }
+          const { transfer } = await runtime.api.createDeviceLinkHistoryTransfer(linkId, manifest);
+          const uploaded = new Set([...transfer.ready_shards, ...transfer.acked_shards]);
+          for (let index = 0; index < manifest.shard_count; index++) {
+            if (uploaded.has(index)) continue;
+            const sealed = await sealDeviceHistoryShard(snapshot, manifest, index, {
+              linkId, sourceDeviceId: identity.deviceId, targetDeviceId: view.device_id,
+            }, identity, view.encryption_key);
+            await runtime.api.uploadDeviceLinkHistoryShard(linkId, index, sealed);
+          }
+          await staging.clearLink(linkId);
+        })) {
+          setPreview(null); setCode(""); setStatus("设备已批准。请保持新设备页面打开，等待同步完成。");
+          await onComplete();
+        } else {
+          setStatus("请先在新设备检查配对进度，再回这里继续批准。");
+        }
       }
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404 && isShort && !preview) {
@@ -267,6 +312,6 @@ export function ApproveDevicePairing({ runtime, initialCode, onComplete }: { run
     </div>}
     {status && <p role="status" className="text-sm text-muted">{status}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    <ActionButton isDisabled={busy || (!isShort && !FULL_CODE.test(code.trim()))} onPress={() => void proceed()}>{busy ? "请稍候…" : preview ? "指纹一致，批准设备" : "查看配对请求"}</ActionButton>
+    <ActionButton isDisabled={busy || (!isShort && !FULL_CODE.test(code.trim()))} onPress={() => void proceed()}>{busy ? "请稍候…" : preview ? (requiresPasskey && preview.status === "pending" ? "指纹一致，用通行密钥批准" : "指纹一致，批准设备") : "查看配对请求"}</ActionButton>
   </div>;
 }
