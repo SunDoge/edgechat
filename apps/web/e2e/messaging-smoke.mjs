@@ -125,7 +125,8 @@ try {
     const context = canvas.getContext("2d");
     context.fillStyle = "green";
     context.fillRect(0, 0, 960, 640);
-    return Array.from(new Uint8Array(await (await fetch(canvas.toDataURL("image/png"))).arrayBuffer()));
+    const image = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    return Array.from(new Uint8Array(await image.arrayBuffer()));
   });
   const imageChooser = alice.page.waitForEvent("filechooser");
   await alice.page.getByRole("button", { name: "添加附件" }).click();

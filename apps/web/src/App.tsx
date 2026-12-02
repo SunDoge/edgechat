@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconBookmark, IconDotsVertical, IconMessageCircle, IconPlus, IconRefresh, IconSearch, IconSettings } from "@tabler/icons-react";
+import { IconBookmark, IconDotsVertical, IconMessageCircle, IconPlus, IconRefresh, IconSearch, IconSettings, IconUsers } from "@tabler/icons-react";
 import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { WebCryptoMessagingCore } from "@edgechat/messaging-core";
 import type { BrowserMessagingRuntime, RuntimeSnapshot } from "@edgechat/client-runtime";
@@ -344,9 +344,9 @@ export function App({ profile, initialToken }: Props) {
   const selected = rooms.find((room) => room.room_id === visibleRoomId) ?? null;
   return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[20rem_minmax(0,1fr)]">
     <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-brand-strong/10 bg-white`}>
-      <header className="flex min-h-16 min-w-0 items-center justify-between border-b border-black/5 px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top))] sm:px-4">
-        <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold tracking-tight text-ink">消息</h1><p className="truncate text-xs text-muted" title={sessionState.session.user_id}>{sessionState.session.user_id}</p><ConnectionStatus connection={connection} /></div>
-        <div className="hidden shrink-0 md:flex"><ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="已保存消息" onPress={() => void openSavedMessages()}><IconBookmark className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="设置" onPress={() => setSettingsOpen(true)}><IconSettings className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="刷新对话" onPress={() => void runtime?.refreshRooms()}><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton></div>
+      <header className="flex min-h-16 min-w-0 items-center justify-between border-b border-black/5 px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top))] sm:px-4 md:flex-wrap md:gap-y-1 md:pt-4">
+        <div className="min-w-0 flex-1 md:basis-full"><h1 className="text-lg font-semibold tracking-tight text-ink">消息</h1><p className="truncate text-xs text-muted" title={sessionState.session.user_id}>{sessionState.session.user_id}</p><ConnectionStatus connection={connection} /></div>
+        <div className="hidden w-full items-center justify-between md:flex"><ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="已保存消息" onPress={() => void openSavedMessages()}><IconBookmark className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="设置" onPress={() => setSettingsOpen(true)}><IconSettings className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="刷新对话" onPress={() => void runtime?.refreshRooms()}><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton></div>
         <div className="flex shrink-0 md:hidden">
           <ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton>
           <ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton>
@@ -369,7 +369,26 @@ export function App({ profile, initialToken }: Props) {
       {error && <p role="alert" className="m-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       <nav aria-label="对话列表" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         {!runtime && <p role="status" className="px-3 py-2 text-xs text-muted">正在恢复加密状态…</p>}
-        {rooms.length ? rooms.map((room) => <ActionButton key={room.room_id} variant="quiet" isDisabled={!runtime} onPress={() => setSelectedId(room.room_id)} className="flex min-h-16 h-auto w-full items-center justify-start gap-3 rounded-xl text-left"><span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand"><IconMessageCircle className="size-5" /></span><span className="min-w-0"><strong className="block truncate text-sm text-ink">{titleForRoom(room, sessionState.session.user_id)}</strong><span className="block truncate text-xs text-muted">{room.kind === "group" ? `${room.members.length} 位成员` : "端到端加密"}</span></span></ActionButton>) : runtime && <div className="px-4 py-12 text-center"><p className="text-sm font-medium text-ink">还没有对话</p><p className="mt-1 text-xs/5 text-muted">点右上角的加号，开始一段端到端加密对话。</p></div>}
+        {rooms.length ? rooms.map((room) => {
+          const saved = room.purpose === "saved";
+          const group = room.kind === "group";
+          const title = titleForRoom(room, sessionState.session.user_id);
+          return <ActionButton key={room.room_id} variant="quiet" isDisabled={!runtime}
+            aria-current={selectedId === room.room_id ? "true" : undefined}
+            onPress={() => setSelectedId(room.room_id)}
+            className="flex min-h-16 w-full items-center gap-3 rounded-xl text-left aria-current:bg-brand-soft">
+            <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-2xl font-semibold ${saved ? "bg-brand text-white" : group ? "bg-teal-50 text-teal-800" : "bg-brand-soft text-brand"}`}>
+              {saved ? <IconBookmark className="size-5" /> : group ? <IconUsers className="size-5" /> : Array.from(title)[0]}
+            </span>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate text-[15px] font-semibold text-ink">{title}</strong>
+              <span className="mt-0.5 block truncate text-xs text-muted">{saved ? "仅自己可见" : group ? `${room.members.length} 位成员` : "端到端加密"}</span>
+            </span>
+          </ActionButton>;
+        }) : runtime && <div className="grid justify-items-center gap-3 px-4 py-12">
+          <p className="text-sm font-medium text-ink">还没有对话</p>
+          <ActionButton onPress={() => setNewConversation(true)}>开始第一段对话</ActionButton>
+        </div>}
       </nav>
     </aside>
     {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header></section> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
