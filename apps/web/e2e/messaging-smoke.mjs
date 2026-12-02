@@ -139,7 +139,7 @@ try {
   assert.equal(await fullImage.evaluate(async (image) => { await image.decode(); return image.naturalWidth; }), 960);
   await preview.getByRole("button", { name: "关闭大图" }).click();
   await preview.waitFor({ state: "hidden" });
-  assert.equal(await thumbnail.evaluate((button) => document.activeElement === button), true);
+  await bob.page.waitForFunction(button => document.activeElement === button, await thumbnail.elementHandle(), { timeout: 3000 });
 
   const authenticator = await bob.page.context().newCDPSession(bob.page);
   await authenticator.send("WebAuthn.enable");
