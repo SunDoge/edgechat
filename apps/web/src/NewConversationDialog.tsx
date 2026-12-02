@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Dialog, Heading, Input, Label, Modal, ModalOverlay, TextField } from "react-aria-components";
 import { IconSearch, IconX } from "@tabler/icons-react";
-import { normalizeLocalUserId, type RoomId, type UserId } from "@edgechat/protocol";
+import { isNamespacedUserId, type RoomId, type UserId } from "@edgechat/protocol";
 import type { BrowserMessagingRuntime } from "@edgechat/client-runtime";
 import { ActionButton, TextInput } from "./ui";
 
@@ -15,8 +15,10 @@ export function NewConversationDialog({ runtime, onClose, onCreated }: { runtime
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const serverName = runtime.session.server_name ?? location.hostname;
-  const exactUserId = useMemo(() => normalizeLocalUserId(query, serverName), [query, serverName]);
+  const exactUserId = useMemo(() => {
+    const value = query.trim().toLowerCase();
+    return isNamespacedUserId(value) ? value : null;
+  }, [query]);
 
   useEffect(() => {
     let active = true;

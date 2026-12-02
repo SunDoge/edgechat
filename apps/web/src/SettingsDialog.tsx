@@ -43,6 +43,8 @@ export function SettingsDialog({ accessToken, runtime, pairingCode, pushStatus, 
   onSignOut(): Promise<void>;
   onClose(): void;
 }) {
+  const publicAddress = runtime.session.server_name
+    ? runtime.session.user_id.replace(/:[^:]+$/, `:${runtime.session.server_name}`) : runtime.session.user_id;
   const [devices, setDevices] = useState<ServerDevice[]>([]);
   const [persistent, setPersistent] = useState<boolean | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
@@ -91,7 +93,8 @@ export function SettingsDialog({ accessToken, runtime, pairingCode, pushStatus, 
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">账户与设备 ID</summary>
             <div className="mt-2 space-y-2 rounded-lg bg-neutral-50 px-3 pt-2">
-              <div><p className="select-all break-all text-xs/5 text-muted">{runtime.session.user_id}</p><CopyButton value={runtime.session.user_id} label="复制账户 ID" /></div>
+              <div><p className="select-all break-all text-xs/5 text-muted">{publicAddress}</p><CopyButton value={publicAddress} label="复制公开地址" /></div>
+              {publicAddress !== runtime.session.user_id && <div><p className="select-all break-all text-xs/5 text-muted">{runtime.session.user_id}</p><CopyButton value={runtime.session.user_id} label="复制原始账户 ID" /></div>}
               <div><p className="select-all break-all text-xs/5 text-muted">{runtime.session.device_id}</p><CopyButton value={runtime.session.device_id} label="复制当前设备 ID" /></div>
             </div>
           </details>

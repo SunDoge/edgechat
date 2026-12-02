@@ -326,6 +326,57 @@ async function registerOpaque(displayName: string, currentDevice: Awaited<Return
   return response.json() as Promise<{ access_token: string; user_id: UserId; device_id: string; device_credential: string; account_credential: string; account_mode: "opaque"; display_name: string }>;
 }
 
+it("preserves identity through a namespace cutover and rollback", async () => {
+  const name = `domain_${crypto.randomUUID().slice(0, 8)}`;
+  const existingDevice = await device(crypto.randomUUID());
+  const existing = await register(name, existingDevice);
+  const moved = { ...env, SERVER_NAME: "new.example", SERVER_NAME_ALIAS: "localhost" } as unknown as Env;
+  const rollback = { ...moved, SERVER_NAME: "localhost", SERVER_NAME_ALIAS: "new.example" };
+  const alias = `@${name}:new.example`;
+  async function call(config: Env, path: string, payload?: unknown) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new Request("https://edgechat.test/api/v1/" + path, {
+      method: payload ? "POST" : "GET", headers: { authorization: `Bearer ${existing.access_token}`, "content-type": "application/json" },
+      body: payload ? JSON.stringify(payload) : undefined,
+    }) as Parameters<typeof worker.fetch>[0], config, ctx);
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+  const roomId = `!${crypto.randomUUID()}:localhost` as RoomId;
+  const created = await call(rollback, "rooms", { room_id: roomId, kind: "direct", members: [], mls_welcome: "welcome",
+    mls_ratchet_tree: "tree", mls_epoch: 1, mls_recipients: [], mls_claim_ids: [] });
+  expect(created.status).toBe(201);
+  const unsigned: Omit<ClientEvent, "signature"> = { event_id: eventId("localhost"), room_id: roomId, sender: existing.user_id,
+    device_id: existing.device_id, type: "message.text", created_at: Date.now(), ciphertext: "queued-ciphertext", metadata: { mls_epoch: 1 } };
+  const signed = { ...unsigned, signature: b64url(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, existingDevice.signing.privateKey, canonicalEventBytes(unsigned))) };
+  const events = "rooms/" + encodeURIComponent(roomId) + "/events";
+  const accepted = await call(moved, events, signed);
+  expect(accepted.ok, await accepted.clone().text()).toBe(true);
+  const retry = await call(rollback, events, signed);
+  expect(retry.ok, await retry.clone().text()).toBe(true);
+  const firstEvent = (await accepted.json() as { event: RoomEvent }).event;
+  expect(firstEvent.seq).toBeGreaterThan(0);
+  expect(await retry.json()).toMatchObject({ event: { event_id: signed.event_id, seq: firstEvent.seq } });
+  for (const user_id of [alias, existing.user_id, name]) {
+    const reply = await call(moved, "login", { user_id, password: "correct-horse-battery",
+      device: { ...existingDevice.body, device_credential: existing.device_credential } });
+    expect(await reply.json()).toMatchObject({ user_id: existing.user_id, server_name: "new.example" });
+  }
+  const freshDevice = await device(crypto.randomUUID());
+  const payload = { localpart: name, password: "correct-horse-battery", device: freshDevice.body };
+  expect((await call(moved, "register", payload)).status).toBe(409);
+  const fresh = await call(moved, "register", { ...payload, localpart: name + "b" });
+  expect(await fresh.json()).toMatchObject({ user_id: `@${name}b:new.example` });
+  for (const config of [moved, rollback]) {
+    for (const suffix of ["localhost", "new.example"]) {
+      const target = `@${name}b:${suffix}`;
+      expect(await (await call(config, "users?q=" + encodeURIComponent(target))).json()).toMatchObject({ users: [{ user_id: `@${name}b:new.example` }] });
+    }
+    expect(await (await call(config, "me")).json()).toMatchObject({ user_id: existing.user_id });
+    expect((await call(config, "users/" + encodeURIComponent(`@${name}:foreign.example`) + "/devices")).status).toBe(400);
+  }
+});
+
 it("requires hashed operator-issued invitations and consumes a single-use code atomically", async () => {
   const invitedEnv = { ...(env as unknown as Env), REGISTRATION_MODE: "invite" } satisfies Env;
   const fetchInvited = async (path: string, init?: RequestInit) => {

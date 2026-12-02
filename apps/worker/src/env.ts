@@ -7,6 +7,7 @@ export type Env = {
   ROOMS: DurableObjectNamespace<RoomDurableObject>;
   ASSETS: Fetcher;
   SERVER_NAME: string;
+  SERVER_NAME_ALIAS?: string;
   REGISTRATION_MODE?: string;
   VAPID_SUBJECT: string;
   VAPID_PUBLIC_KEY: string;

@@ -47,6 +47,7 @@ function serverName(userId: string): string {
 export type NodeClientState = {
   version: 1;
   base_url: string;
+  server_name?: string;
   user_id: UserId;
   device_id: string;
   display_name: string;
@@ -198,6 +199,7 @@ export class NodeEdgeChatClient {
       const state: NodeClientState = {
         version: 1,
         base_url: options.baseUrl,
+        server_name: session.server_name,
         user_id: session.user_id as UserId,
         device_id: deviceId,
         display_name: session.display_name,
@@ -251,7 +253,7 @@ export class NodeEdgeChatClient {
     return this.exclusive(async () => {
       const members = [...new Set(memberIds.filter((id) => id !== this.state.user_id))];
       if (!members.length || members.length > 31) throw new RangeError("A room requires 1-31 other members");
-      const roomId = `!${base64Url(crypto.getRandomValues(new Uint8Array(18)))}:${serverName(this.state.user_id)}` as RoomId;
+      const roomId = `!${base64Url(crypto.getRandomValues(new Uint8Array(18)))}:${this.state.server_name ?? serverName(this.state.user_id)}` as RoomId;
       const claimed = await this.api.claimMlsKeyPackages(members, roomId);
       if (!claimed.key_packages.length) throw new NodeClientError("No active recipient devices have MLS KeyPackages", "missing_key_packages");
       const created = this.mls.createGroup(roomId, claimed.key_packages.map((item) => item.key_package));
@@ -458,7 +460,11 @@ export class NodeEdgeChatClient {
   }
 
   private async refreshRoomsLocked(): Promise<ServerRoom[]> {
-    const { rooms } = await this.api.rooms();
+    const { rooms, server_name } = await this.api.rooms();
+    if (server_name && server_name !== this.state.server_name) {
+      this.state.server_name = server_name;
+      await this.persist();
+    }
     for (const room of rooms) {
       if (!this.mls.hasGroup(room.room_id) && room.encrypted_state) {
         const packet = JSON.parse(room.encrypted_state) as { version?: unknown; welcome?: unknown; ratchet_tree?: unknown };
@@ -565,7 +571,7 @@ export class NodeEdgeChatClient {
     await this.flushPendingLocked();
     if (!this.mls.hasGroup(roomId)) await this.refreshRoomsLocked();
     if (!this.mls.hasGroup(roomId)) throw new NodeClientError("Room MLS state is unavailable", "room_state_unavailable");
-    const eventId = `$${crypto.randomUUID()}:${serverName(this.state.user_id)}` as MessageId;
+    const eventId = `$${crypto.randomUUID()}:${this.state.server_name ?? serverName(this.state.user_id)}` as MessageId;
     const ciphertext = base64Url(this.mls.encryptMessage(roomId, encoder.encode(JSON.stringify(createPayload(eventId)))));
     this.captureMlsState();
     const unsigned: Omit<ClientEvent, "signature"> = {

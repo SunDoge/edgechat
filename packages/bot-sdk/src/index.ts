@@ -117,7 +117,7 @@ export class PersonalBotClient {
     if (!content || content.length > 32_000) throw new RangeError("Text must contain 1-32000 characters");
     if (this.state.expires_at <= Date.now()) throw new Error("Bot token has expired");
     await this.flushPendingLocked();
-    const eventId = `$${crypto.randomUUID()}:${this.state.user_id.slice(this.state.user_id.lastIndexOf(":") + 1)}` as MessageId;
+    const eventId = `$${crypto.randomUUID()}:${this.state.room_id.slice(this.state.room_id.lastIndexOf(":") + 1)}` as MessageId;
     const payload = { version: 2, message_id: eventId, origin: { kind: "bot", bot_id: this.state.bot_id, display_name: this.state.display_name }, parts: [{ part_id: crypto.randomUUID(), kind: "text", text: content }] };
     const ciphertext = b64url(this.mls.encryptMessage(this.state.room_id, encoder.encode(JSON.stringify(payload))));
     this.state.mls_state = b64url(this.mls.exportState());

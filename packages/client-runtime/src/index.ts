@@ -277,6 +277,10 @@ export class BrowserMessagingRuntime extends EventTarget {
 
   async refreshRooms(): Promise<readonly ServerRoom[]> {
     const response = await this.api.rooms();
+    if (response.server_name && response.server_name !== this.session.server_name) {
+      this.session.server_name = response.server_name;
+      await this.db.cacheSession(this.session);
+    }
     await this.exclusiveMls(async () => {
       for (const room of response.rooms) {
         await this.db.saveRoom(room);

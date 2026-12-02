@@ -1,5 +1,6 @@
+import { localAddress, localDomain, resolveAddress, resolveAddresses } from "./identity-domain";
 import { invitePasskeyOptions, verifyInvitePasskey } from "./invite-passkeys";
-import { canonicalDraftEnvelopeBytes, canonicalEventBytes, currentServerProtocol, deviceSessionProofBytes, isClientEventEnvelope, isNamespacedRoomId, isNamespacedUserId, isRoomEventEnvelope, MAX_ATTACHMENT_CIPHERTEXT_BYTES, MAX_EVENT_CIPHERTEXT_LENGTH, MAX_MESSAGE_ATTACHMENTS, MIN_SUPPORTED_PROTOCOL_VERSION, normalizeLocalUserId, PROTOCOL_VERSION, roomEventTypes, type ClientEvent, type Device, type DeviceSessionChallenge, type DraftEnvelope, type EventAcceptanceReceipt, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type UserId, type UserProfile } from "@edgechat/protocol";
+import { canonicalDraftEnvelopeBytes, canonicalEventBytes, currentServerProtocol, deviceSessionProofBytes, isClientEventEnvelope, isNamespacedRoomId, isNamespacedUserId, isRoomEventEnvelope, MAX_ATTACHMENT_CIPHERTEXT_BYTES, MAX_EVENT_CIPHERTEXT_LENGTH, MAX_MESSAGE_ATTACHMENTS, MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, roomEventTypes, type ClientEvent, type Device, type DeviceSessionChallenge, type DraftEnvelope, type EventAcceptanceReceipt, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type UserId, type UserProfile } from "@edgechat/protocol";
 import { batch } from "@sundoge/kysely-d1";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { sql } from "kysely";
@@ -542,7 +543,7 @@ async function operatorRevokeRegistrationInvite(env: Env, inviteId: string): Pro
 }
 
 async function operatorSetStorageLimit(request: Request, env: Env, userId: UserId, remove: boolean): Promise<Response> {
-  assertLocalId(userId, "@", env);
+  userId = await resolveAddress(userId, env);
   const db = createDatabase(env.DB);
   const user = await db.selectFrom("users").select("user_id").where("user_id", "=", userId).executeTakeFirst();
   if (!user) throw new HttpError(404, "User not found", "user_not_found");
@@ -902,7 +903,7 @@ async function operatorLoginLocks(url: URL, env: Env): Promise<Response> {
 }
 
 async function operatorUnlockLogin(request: Request, env: Env, userId: UserId): Promise<Response> {
-  assertLocalId(userId, "@", env);
+  userId = await resolveAddress(userId, env);
   const body = await readJson(request, 2_048);
   const note = body.note === undefined || body.note === null ? null : stringField(body, "note", 500).trim() || null;
   const db = createDatabase(env.DB);
@@ -1166,7 +1167,7 @@ function profileUpdateStatements(env: Env, userId: UserId, eventId: string, payl
 }
 
 async function userProfile(env: Env, userId: UserId): Promise<Response> {
-  assertLocalId(userId, "@", env);
+  userId = await resolveAddress(userId, env);
   const profile = await createDatabase(env.DB).selectFrom("users").select(["user_id", "display_name", "bio", "avatar_id"])
     .where("user_id", "=", userId).where("deletion_requested_at", "is", null).where("deleted_at", "is", null).executeTakeFirst();
   if (!profile) throw new HttpError(404, "User not found", "user_not_found");
@@ -1486,7 +1487,7 @@ async function directRoomBlocked(env: Env, roomId: string): Promise<boolean> {
 
 async function setUserBlock(env: Env, auth: AuthContext, targetUserId: UserId, blocked: boolean): Promise<Response> {
   requireUser(auth);
-  assertLocalId(targetUserId, "@", env);
+  targetUserId = await resolveAddress(targetUserId, env);
   if (targetUserId === auth.userId) throw new HttpError(400, "A user cannot block itself", "invalid_block_target");
   const db = createDatabase(env.DB);
   if (!(await db.selectFrom("users").select("user_id").where("user_id", "=", targetUserId).where("deletion_requested_at", "is", null).where("deleted_at", "is", null).executeTakeFirst())) throw new HttpError(404, "User not found", "user_not_found");
@@ -1512,7 +1513,7 @@ async function listBlockedUsers(url: URL, env: Env, auth: AuthContext): Promise<
   const requestedLimit = Number(url.searchParams.get("limit") ?? 50);
   if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) throw new HttpError(400, "Invalid limit", "invalid_input");
   const cursor = url.searchParams.get("cursor");
-  if (cursor && (!isNamespacedUserId(cursor) || cursor.slice(cursor.lastIndexOf(":") + 1) !== env.SERVER_NAME)) {
+  if (cursor && (!isNamespacedUserId(cursor) || !localDomain(cursor.slice(cursor.lastIndexOf(":") + 1), env))) {
     throw new HttpError(400, "Invalid cursor", "invalid_input");
   }
   const db = createDatabase(env.DB);
@@ -1622,7 +1623,7 @@ export async function cleanupStaleEventStorageClaims(env: Env, cutoff = Date.now
 }
 
 function assertLocalId(id: string, prefix: "@" | "!" | "$", env: Env): void {
-  if (!id.startsWith(prefix) || id.slice(id.lastIndexOf(":") + 1) !== env.SERVER_NAME) {
+  if (!id.startsWith(prefix) || !localDomain(id.slice(id.lastIndexOf(":") + 1), env)) {
     throw new HttpError(400, "Remote identifiers are disabled in Phase 1", "federation_disabled");
   }
 }
@@ -1800,8 +1801,7 @@ function appealReceiptIssuedAt(receipt: string): number | null {
 async function createAccountAppeal(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request, 2_048);
   const identifier = stringField(body, "user_id", 128).trim().toLowerCase();
-  const userId = (identifier.startsWith("@") ? identifier : `@${identifier}:${env.SERVER_NAME}`) as UserId;
-  assertLocalId(userId, "@", env);
+  const userId = await resolveAddress(identifier.startsWith("@") ? identifier : `@${identifier}:${env.SERVER_NAME}`, env);
   const password = stringField(body, "password", 256);
   const category = body.category;
   if (category !== "login_locked" && category !== "device_lost" && category !== "account_access") {
@@ -1867,8 +1867,7 @@ export async function cleanupAccountAppeals(env: Env, now = Date.now()): Promise
 async function login(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request);
   const identifier = stringField(body, "user_id", 128).toLowerCase();
-  const userId = (identifier.startsWith("@") ? identifier : `@${identifier}:${env.SERVER_NAME}`) as UserId;
-  assertLocalId(userId, "@", env);
+  const userId = await resolveAddress(identifier.startsWith("@") ? identifier : `@${identifier}:${env.SERVER_NAME}`, env);
   const password = stringField(body, "password", 256);
   await limitUnauthenticatedRequest(request, env, "login", userId);
   const db = createDatabase(env.DB);
@@ -1957,13 +1956,13 @@ async function establishDeviceSession(env: Env, userId: UserId, user: { display_
 
 async function issuePasskeyAuthenticationOptions(request: Request, env: Env): Promise<Response> {
   const preview = await readJson(request.clone() as unknown as Request, 2_048);
-  await limitUnauthenticatedRequest(request, env, "passkey", typeof preview.user_id === "string" ? preview.user_id : "missing");
+  await limitUnauthenticatedRequest(request, env, "passkey", typeof preview.user_id === "string" ? preview.user_id.trim().toLowerCase().split(":")[0].replace(/^@/, "") : "missing");
   return passkeyAuthenticationOptions(request, env);
 }
 
 async function loginWithPasskey(request: Request, env: Env): Promise<Response> {
   const preview = await readJson(request.clone() as unknown as Request, 256_000);
-  await limitUnauthenticatedRequest(request, env, "passkey", typeof preview.user_id === "string" ? preview.user_id : "missing");
+  await limitUnauthenticatedRequest(request, env, "passkey", typeof preview.user_id === "string" ? preview.user_id.trim().toLowerCase().split(":")[0].replace(/^@/, "") : "missing");
   const result = await authenticatePasskey(request, env);
   await clearLoginFailures(env, result.user_id);
   return establishDeviceSession(env, result.user_id as UserId, result, result.device, false, false);
@@ -2023,7 +2022,7 @@ async function claimDeviceSession(request: Request, env: Env): Promise<Response>
   if (!proof) return invalid();
   const challenge: DeviceSessionChallenge = {
     version: 1, challenge_id: proof.challenge_id, device_id: proof.device_id,
-    challenge: challengeSecret, expires_at: proof.expires_at, server_name: env.SERVER_NAME,
+    challenge: challengeSecret, expires_at: proof.expires_at, server_name: typeof body.server_name === "string" && localDomain(body.server_name, env) ? body.server_name : env.SERVER_NAME,
   };
   try {
     const key = await crypto.subtle.importKey("jwk", JSON.parse(proof.signing_key) as JsonWebKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
@@ -2078,8 +2077,7 @@ async function createBackupCheckpoint(env: Env, auth: AuthContext): Promise<Resp
 
 async function checkBackupRestore(request: Request, env: Env): Promise<Response> {
   const body = await readJson(request);
-  const userId = stringField(body, "user_id", 128).toLowerCase() as UserId;
-  assertLocalId(userId, "@", env);
+  const userId = await resolveAddress(stringField(body, "user_id", 128).toLowerCase(), env);
   const password = stringField(body, "password", 256);
   const deviceId = stringField(body, "device_id", 96);
   const checkpoint = stringField(body, "backup_checkpoint", 128);
@@ -3177,7 +3175,7 @@ async function listRooms(env: Env, auth: AuthContext): Promise<Response> {
       .where("event_type", "in", [...visibleMessageEventTypes]).executeTakeFirst() : null;
     return { ...room, members: members.map(({ avatar_id, ...member }) => ({ ...member, avatar_url: avatarUrl(avatar_id) })), hidden_member_ids: hiddenByRoom.get(room.room_id) ?? [], encrypted_state: state?.encrypted_state ?? null, blocked_by_me: members.some((member) => blockedByMe.has(member.user_id)), leave_status: leaveRequest ? "pending" as const : null, ...requestView(request ?? null, auth.userId, Boolean(requestMessage)) };
   }));
-  return json({ rooms: result });
+  return json({ rooms: result, server_name: env.SERVER_NAME });
 }
 
 async function claimMlsKeyPackages(request: Request, env: Env, auth: AuthContext): Promise<Response> {
@@ -3185,7 +3183,9 @@ async function claimMlsKeyPackages(request: Request, env: Env, auth: AuthContext
   const claimContext = stringField(body, "room_id", 180) as RoomId;
   if (!isNamespacedRoomId(claimContext)) throw new HttpError(400, "Invalid MLS claim context", "invalid_room");
   assertLocalId(claimContext, "!", env);
-  const requested = Array.isArray(body.user_ids) ? body.user_ids.filter((value): value is string => typeof value === "string") : [];
+  const rawIds = Array.isArray(body.user_ids) ? body.user_ids.filter((value): value is string => typeof value === "string") : [];
+  if (rawIds.length > 32) throw new HttpError(400, "Too many members", "invalid_members");
+  const requested = await resolveAddresses(rawIds, env);
   if (auth.actor === "bot" && auth.botRoomId) throw new HttpError(403, "Bot provisioning capability has already been consumed", "bot_provisioned");
   if (auth.actor === "bot" && requested.some((id) => id !== auth.userId)) throw new HttpError(403, "Personal bots may only claim their owner's devices", "bot_owner_scope");
   const db = createDatabase(env.DB);
@@ -3530,7 +3530,8 @@ async function createRoom(request: Request, env: Env, auth: AuthContext): Promis
   }
   const name = purpose === "saved" || kind === "group" ? null : typeof body.name === "string" ? body.name.slice(0, 100) : null;
   const requested = Array.isArray(body.members) ? body.members : [];
-  const members = Array.from(new Set([auth.userId, ...requested.filter((id): id is string => typeof id === "string")])) as UserId[];
+  if (requested.length > 32) throw new HttpError(400, "Too many members", "invalid_members");
+  const members = [...new Set([auth.userId, ...await resolveAddresses(requested.filter((id): id is string => typeof id === "string"), env)])];
   if (purpose === "saved") {
     requireUser(auth);
     if (kind !== "group" || members.length !== 1) throw new HttpError(400, "Saved messages must be an owner-only group", "invalid_saved_room");
@@ -3590,7 +3591,7 @@ async function createRoom(request: Request, env: Env, auth: AuthContext): Promis
   if (consumed.some((result) => result.numAffectedRows !== 1n)) throw new HttpError(409, "MLS KeyPackage claim was consumed concurrently; retry", "mls_claim_race");
   try {
     await batch(env.DB, [
-      db.insertInto("rooms").values({ room_id: roomId, home_server: env.SERVER_NAME, kind, purpose, name, current_seq: 0, mls_epoch: epoch, created_by: auth.userId, created_at: now }),
+      db.insertInto("rooms").values({ room_id: roomId, home_server: roomId.slice(roomId.indexOf(":") + 1), kind, purpose, name, current_seq: 0, mls_epoch: epoch, created_by: auth.userId, created_at: now }),
       ...(kind === "group" && purpose === "chat" ? [db.insertInto("room_profile_attachments").values({ room_id: roomId, attachment_id: null, profile_event_id: null, profile_seq: 0, updated_at: now })] : []),
       ...members.map((userId) => db.insertInto("room_members").values({ room_id: roomId, user_id: userId, role: userId === auth.userId ? "owner" as const : "member" as const, joined_at: now, removed_at: null })),
       ...recipients.map((deviceId) => db.insertInto("room_device_keys").values({ room_id: roomId, device_id: deviceId, encrypted_state: joinState, epoch, created_at: now })),
@@ -3614,7 +3615,7 @@ async function createRoom(request: Request, env: Env, auth: AuthContext): Promis
 }
 
 async function changeMember(body: Record<string, unknown>, env: Env, auth: AuthContext, roomId: RoomId, targetUserId: UserId, remove: boolean): Promise<Response> {
-  assertLocalId(targetUserId, "@", env);
+  targetUserId = await resolveAddress(targetUserId, env);
   const db = createDatabase(env.DB);
   const room = await db.selectFrom("rooms").select(["kind", "purpose", "mls_epoch"]).where("room_id", "=", roomId).executeTakeFirst();
   if (!room) throw new HttpError(404, "Room not found", "not_found");
@@ -3824,7 +3825,7 @@ async function getRoom(env: Env, auth: AuthContext, roomId: RoomId): Promise<Res
 
 async function setGroupMemberHidden(env: Env, auth: AuthContext, roomId: RoomId, targetUserId: UserId, hidden: boolean): Promise<Response> {
   requireUser(auth);
-  assertLocalId(targetUserId, "@", env);
+  targetUserId = await resolveAddress(targetUserId, env);
   if (targetUserId === auth.userId) throw new HttpError(400, "A user cannot hide itself", "invalid_hidden_member");
   const db = createDatabase(env.DB);
   const room = await db.selectFrom("rooms as r")
@@ -5983,7 +5984,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (path === "/api/v1/operator/login-locks" && request.method === "GET") return operatorLoginLocks(url, env);
     if (path === "/api/v1/operator/invite-passkeys" && request.method === "DELETE") {
       const body = await readJson(request, 2048);
-      await createDatabase(env.DB).deleteFrom("invite_passkeys").where("user_id", "=", stringField(body, "user_id", 320)).execute();
+      await createDatabase(env.DB).deleteFrom("invite_passkeys").where("user_id", "=", await resolveAddress(stringField(body, "user_id", 320), env)).execute();
       return json({ revoked: true });
     }
     if (path === "/api/v1/operator/invites" && request.method === "GET") return operatorRegistrationInvites(env);
@@ -6124,7 +6125,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return commitDeviceRevocation(request, env, auth, decodeURIComponent(deviceRevocationCommit[1]), roomId);
   }
   const userDevices = path.match(/^\/api\/v1\/users\/(.+)\/devices$/);
-  if (userDevices && request.method === "GET") { requireUser(auth); const userId = decodeURIComponent(userDevices[1]); assertLocalId(userId, "@", env); return listDevices(env, userId); }
+  if (userDevices && request.method === "GET") { requireUser(auth); const userId = await resolveAddress(decodeURIComponent(userDevices[1]), env); return listDevices(env, userId); }
   const publicUserProfile = path.match(/^\/api\/v1\/users\/(.+)\/profile$/);
   if (publicUserProfile && request.method === "GET") { requireUser(auth); return userProfile(env, decodeURIComponent(publicUserProfile[1]) as UserId); }
   if (path === "/api/v1/users/blocked" && request.method === "GET") return listBlockedUsers(url, env, auth);
@@ -6141,7 +6142,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
   if (path === "/api/v1/users" && request.method === "GET") {
     requireUser(auth);
-    const userId = normalizeLocalUserId(url.searchParams.get("q") ?? "", env.SERVER_NAME);
+    const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const userId = localAddress(query, env) ? await resolveAddress(query, env) : null;
     if (!userId || userId === auth.userId) return json({ users: [] });
     const db = createDatabase(env.DB);
     const user = await db.selectFrom("users as candidate")

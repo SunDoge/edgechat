@@ -297,7 +297,7 @@ export class ApiClient {
   bots() { return this.request<{ bots: BotIntegration[] }>("/api/v1/bots"); }
   createBot(payload: Record<string, unknown>) { return this.request<BotCredentials>("/api/v1/bots", { method: "POST", body: JSON.stringify(payload) }); }
   revokeBot(botId: string) { return this.request<void>(`/api/v1/bots/${encodeURIComponent(botId)}`, { method: "DELETE" }); }
-  rooms() { return this.request<{ rooms: ServerRoom[] }>("/api/v1/rooms"); }
+  rooms() { return this.request<{ rooms: ServerRoom[]; server_name?: string }>("/api/v1/rooms"); }
   room(roomId: RoomId) { return this.request<{ room: ServerRoom }>(`/api/v1/rooms/${encodeURIComponent(roomId)}`); }
   acceptMessageRequest(roomId: RoomId) { return this.request<{ room_id: RoomId; status: "accepted" }>(`/api/v1/rooms/${encodeURIComponent(roomId)}/request/accept`, { method: "POST" }); }
   rejectMessageRequest(roomId: RoomId) { return this.request<{ room_id: RoomId; status: "rejected" }>(`/api/v1/rooms/${encodeURIComponent(roomId)}/request`, { method: "DELETE" }); }

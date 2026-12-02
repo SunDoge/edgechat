@@ -1,3 +1,4 @@
+import { localAddress, resolveAddress } from "./identity-domain";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -34,13 +35,13 @@ export function relyingParty(request: Request): { rpID: string; origin: string }
   return { rpID: url.hostname, origin: url.origin };
 }
 
-function normalizeUserId(identifier: string, env: Env): string {
+async function normalizeUserId(identifier: string, env: Env) {
   const value = identifier.toLowerCase();
   const userId = value.startsWith("@") ? value : `@${value}:${env.SERVER_NAME}`;
-  if (!/^@[a-z0-9_.-]{1,64}:[a-z0-9.-]{1,253}$/.test(userId) || !userId.endsWith(`:${env.SERVER_NAME}`)) {
+  if (!localAddress(userId, env)) {
     throw new HttpError(400, "Invalid user ID", "invalid_user_id");
   }
-  return userId;
+  return resolveAddress(userId, env);
 }
 
 function responseObject(body: Record<string, unknown>): Record<string, unknown> {
@@ -137,7 +138,7 @@ export async function registerPasskey(request: Request, env: Env, auth: AuthCont
 }
 
 export async function passkeyAuthenticationOptions(request: Request, env: Env): Promise<Response> {
-  const body = await readJson(request, 2_048); const userId = normalizeUserId(stringField(body, "user_id", 128), env);
+  const body = await readJson(request, 2_048); const userId = await normalizeUserId(stringField(body, "user_id", 128), env);
   const { rpID, origin } = relyingParty(request); const challenge = randomId(32); const challengeId = randomId(18); const now = Date.now();
   const options = await generateAuthenticationOptions({ rpID, challenge: fromB64url(challenge), timeout: CHALLENGE_MS, userVerification: "required" });
   const user = await createDatabase(env.DB).selectFrom("users as u").innerJoin("passkeys as p", "p.user_id", "u.user_id")
@@ -149,7 +150,7 @@ export async function passkeyAuthenticationOptions(request: Request, env: Env): 
 }
 
 export async function authenticatePasskey(request: Request, env: Env): Promise<PasskeyAuthentication> {
-  const body = await readJson(request, 256_000); const userId = normalizeUserId(stringField(body, "user_id", 128), env);
+  const body = await readJson(request, 256_000); const userId = await normalizeUserId(stringField(body, "user_id", 128), env);
   const challengeId = stringField(body, "challenge_id", 64); const challenge = stringField(body, "challenge", 128);
   const response = responseObject(body) as unknown as AuthenticationResponseJSON;
   const device = body.device;
