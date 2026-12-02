@@ -6,8 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "placement": { "mode": "smart" },
   "vars": {
-    "SERVER_NAME": "edgechat.groundsaunter.workers.dev",
-    "SERVER_NAME_ALIAS": "ec.naiwa.dev",
+    "SERVER_NAME": "ec.naiwa.dev",
+    "SERVER_NAME_ALIAS": "edgechat.groundsaunter.workers.dev",
     "REGISTRATION_MODE": "invite",
     "OBJECT_STORE_PROVIDER": "r2",
     "OBJECT_STORE_OPERATION_LOGGING": "false",
