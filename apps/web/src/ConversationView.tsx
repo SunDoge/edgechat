@@ -116,12 +116,12 @@ function MessageRow({ runtime, message, own }: { runtime: BrowserMessagingRuntim
     setCopyStatus(copied ? "已复制消息" : "无法自动复制，请长按消息复制。");
   }
   return <article className={`flex px-4 py-1 ${own ? "justify-end" : "justify-start"}`} aria-label={own ? "你发送的消息" : `${message.sender} 发送的消息`}>
-    <div className={`min-w-0 max-w-[min(82%,36rem)] rounded-2xl px-3.5 py-2.5 shadow-sm ${own ? "rounded-br-md bg-brand text-white" : "rounded-bl-md bg-white text-ink ring-1 ring-black/5"}`}>
+    <div className={`min-w-0 max-w-[min(82%,36rem)] rounded-2xl px-3.5 py-2.5 text-ink shadow-sm ring-1 ring-black/5 selection:bg-amber-300 selection:text-ink ${own ? "rounded-br-md bg-blue-100" : "rounded-bl-md bg-white"}`}>
       {message.deleted_at ? <p className="text-sm italic opacity-60">此消息已撤回</p> : <>
         {text && <p className="whitespace-pre-wrap break-words text-[15px]/6">{canExpand && !expanded ? `${preview}…` : text}</p>}
         {attachments.length > 0 && <div className={`grid gap-2 ${message.plaintext ? "mt-2" : ""}`}>{attachments.map((attachment) => <AttachmentView key={attachment.id} runtime={runtime} attachment={attachment} />)}</div>}
       </>}
-      <time className="mt-1 block text-right text-[10px] opacity-55">{new Date(Number(message.created_at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+      <time className="mt-1 block text-right text-[10px] text-muted">{new Date(Number(message.created_at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
     </div>
     {text && <div className={`shrink-0 self-end ${own ? "order-first" : ""}`}>
       <MenuTrigger>
