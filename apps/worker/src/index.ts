@@ -5984,7 +5984,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (path === "/api/v1/operator/login-locks" && request.method === "GET") return operatorLoginLocks(url, env);
     if (path === "/api/v1/operator/invite-passkeys" && request.method === "DELETE") {
       const body = await readJson(request, 2048);
-      await createDatabase(env.DB).deleteFrom("invite_passkeys").where("user_id", "=", await resolveAddress(stringField(body, "user_id", 320), env)).execute();
+      const db = createDatabase(env.DB);
+      const userId = await resolveAddress(stringField(body, "user_id", 320), env);
+      await db.deleteFrom("invite_passkey_grants").where("credential_id", "in",
+        db.selectFrom("passkeys").select("credential_id").where("user_id", "=", userId)).execute();
       return json({ revoked: true });
     }
     if (path === "/api/v1/operator/invites" && request.method === "GET") return operatorRegistrationInvites(env);

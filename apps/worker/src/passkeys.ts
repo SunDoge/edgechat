@@ -191,7 +191,7 @@ export async function cleanupExpiredPasskeyChallenges(env: Env, now = Date.now()
   return Number(result.numDeletedRows);
 }
 
-async function verifyAccountAssertion(env: Env, userId: string, response: AuthenticationResponseJSON, challenge: string, origin: string, rpID: string) {
+export async function verifyAccountAssertion(env: Env, userId: string, response: AuthenticationResponseJSON, challenge: string, origin: string, rpID: string) {
   const db = createDatabase(env.DB);
   const credentialId = typeof response.id === "string" && response.id.length <= 1024 ? response.id : "";
   const key = await db.selectFrom("passkeys").selectAll().where("credential_id", "=", credentialId).where("user_id", "=", userId).executeTakeFirst();

@@ -372,6 +372,11 @@ export interface InvitePasskeyChallenges {
   purpose: string;
 }
 
+export interface InvitePasskeyGrants {
+  credential_id: string;
+  origin: string;
+}
+
 export interface InvitePasskeys {
   counter: number;
   credential_id: string;
@@ -766,6 +771,7 @@ export interface DB {
   history_repair_attempts: HistoryRepairAttempts;
   history_repair_jobs: HistoryRepairJobs;
   invite_passkey_challenges: InvitePasskeyChallenges;
+  invite_passkey_grants: InvitePasskeyGrants;
   invite_passkeys: InvitePasskeys;
   login_failure_state: LoginFailureState;
   message_request_rate_windows: MessageRequestRateWindows;

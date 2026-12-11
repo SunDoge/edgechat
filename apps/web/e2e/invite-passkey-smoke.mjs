@@ -11,7 +11,7 @@ try {
   const page = await browser.newPage();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
     protocol: "ctap2", transport: "internal", hasResidentKey: true,
     hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
   } });
@@ -22,18 +22,24 @@ try {
   await identity.waitFor();
   const userId = await identity.getAttribute("title");
   await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "添加账户通行密钥" }).click();
+  await page.getByText(/账户通行密钥已添加/).waitFor();
+  const credentialIds = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map(key => key.credentialId);
+  const original = await credentialIds();
+  assert.equal(original.length, 1);
   await page.getByRole("button", { name: "创建邀请" }).click();
   const issue = page.getByRole("button", { name: "用通行密钥生成邀请" });
   await issue.click();
-  await page.getByText("请先用管理员令牌绑定邀请通行密钥。").waitFor();
+  await page.getByText("请先用管理员令牌授权一把登录通行密钥。").waitFor();
   await page.getByRole("button", { name: "使用管理员令牌" }).click();
-  const enroll = page.getByRole("button", { name: "绑定或替换邀请通行密钥" });
+  const enroll = page.getByRole("button", { name: "授权现有登录通行密钥" });
   await page.getByLabel("管理员令牌").fill("invalid");
   await enroll.click();
   await page.getByText("授权失败，请检查凭证后重试。").waitFor();
   await page.getByLabel("管理员令牌").fill(token);
   await enroll.click();
-  await page.getByText("邀请通行密钥已绑定").waitFor();
+  await page.getByText("这把登录通行密钥已获准创建邀请").waitFor();
+  assert.deepEqual(await credentialIds(), original);
   const signedRequest = page.waitForRequest(req => req.url().endsWith("/invite-passkey/issue"));
   await issue.click();
   await page.getByRole("button", { name: "复制注册链接" }).waitFor();
@@ -46,6 +52,6 @@ try {
     { headers: { authorization: `Bearer ${token}` }, data: { user_id: userId } });
   assert.ok(revoke.ok());
   await issue.click();
-  await page.getByText("请先用管理员令牌绑定邀请通行密钥。").waitFor();
+  await page.getByText("请先用管理员令牌授权一把登录通行密钥。").waitFor();
   console.log("Invitation enrollment, issuance, replay rejection and revocation passed");
 } finally { await browser.close(); }
