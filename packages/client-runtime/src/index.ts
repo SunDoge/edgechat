@@ -1,6 +1,6 @@
 import { loadIdentity, saveIdentity } from "@edgechat/client-storage/vault";
 import { LocalDatabase, type LocalMessage, type LocalMessageWindow, type SearchResult } from "@edgechat/db";
-import { assertMessageEnvelope, createMessagePayload, embeddedImagePreviewByteLength, messageText, normalizeMessagePayload, prepareImageMetadata, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
+import { MAX_MESSAGE_TEXT_LENGTH, assertMessageEnvelope, createMessagePayload, embeddedImagePreviewByteLength, messageText, normalizeMessagePayload, prepareImageMetadata, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
 import { decodeBase64Url, encodeBase64Url, openArchiveSegmentKey, sealArchiveSegmentKey, OpenMlsMessagingCore, WebCryptoMessagingCore, type DeviceIdentity } from "@edgechat/messaging-core";
 import {
   acceptedEventMatchesClientEvent,
@@ -301,7 +301,7 @@ export class BrowserMessagingRuntime extends EventTarget {
 
   async sendText(roomId: RoomId, text: string, relation?: MessagePayload["relation"]): Promise<EventId> {
     const content = text.trim();
-    if (!content || content.length > 16_000) throw new RangeError("Message text must contain 1-16000 characters");
+    if (!content || content.length > MAX_MESSAGE_TEXT_LENGTH) throw new RangeError("Message text must contain 1-16000 characters");
     const eventId = `$${crypto.randomUUID()}:${serverName(this.session)}` as EventId;
     const payload = createMessagePayload(eventId as MessageId, content, undefined, relation);
     await this.enqueueEncryptedEvent({ eventId, roomId, type: "message.text", payload: payload as unknown as Record<string, unknown>, plaintext: messageText(payload), metadata: {} });

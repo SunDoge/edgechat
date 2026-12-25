@@ -1,3 +1,4 @@
+import { prepareOutgoingMessage } from "./outgoing-message";
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Dialog, DialogTrigger, FileTrigger, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover } from "react-aria-components";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
@@ -217,10 +218,12 @@ export function ConversationView({ connection, runtime, room, session, messages,
   }
 
   async function submit() {
-    const content = text.trim();
-    if (sending || requestCannotSend || (!content && !files.length)) return;
+    if (sending || requestCannotSend || (!text.trim() && !files.length)) return;
+    const outgoing = prepareOutgoingMessage(text, files, room.request_status === "pending");
+    if (!outgoing) return;
+    if ("error" in outgoing) { setComposerError(outgoing.error ?? ""); return; }
     setSending(true);
-    try { setComposerError(""); await onSend(content, files); setText(""); setFiles([]); }
+    try { setComposerError(""); await onSend(outgoing.content, outgoing.files); setText(""); setFiles([]); }
     catch { setComposerError("消息发送失败，请重试。"); }
     finally { setSending(false); }
   }

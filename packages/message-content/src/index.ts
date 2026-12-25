@@ -14,6 +14,7 @@ export const MAX_INLINE_IMAGE_EDGE = 16_384;
 export const MAX_EMBEDDED_IMAGE_PREVIEW_BYTES = 8 * 1024;
 export const MAX_MESSAGE_EMBEDDED_IMAGE_PREVIEW_BYTES = 40 * 1024;
 const MAX_EMBEDDED_IMAGE_PREVIEW_EDGE = 256;
+export const MAX_MESSAGE_TEXT_LENGTH = 16_000;
 const MAX_MESSAGE_PARTS = 32;
 const MAX_ATTACHMENT_NAME_LENGTH = 255;
 const MAX_ATTACHMENT_MIME_LENGTH = 128;
@@ -93,9 +94,9 @@ export function normalizeMessagePayload(payload: MessagePayload | LegacyMessageP
       if (!part || typeof part !== "object" || typeof part.part_id !== "string" || !/^[A-Za-z0-9_:$.-]{1,512}$/.test(part.part_id) || partIds.has(part.part_id)) throw new DiagnosticError("MESSAGE_PAYLOAD_INVALID");
       partIds.add(part.part_id);
       if (part.kind === "text") {
-        if (typeof part.text !== "string" || part.text.length > 16_000) throw new DiagnosticError("MESSAGE_TEXT_INVALID");
+        if (typeof part.text !== "string" || part.text.length > MAX_MESSAGE_TEXT_LENGTH) throw new DiagnosticError("MESSAGE_TEXT_INVALID");
         textBytes += part.text.length;
-        if (textBytes > 16_000) throw new DiagnosticError("MESSAGE_TEXT_LIMIT_EXCEEDED");
+        if (textBytes > MAX_MESSAGE_TEXT_LENGTH) throw new DiagnosticError("MESSAGE_TEXT_LIMIT_EXCEEDED");
         return { part_id: part.part_id as MessagePartId, kind: "text", text: part.text };
       }
       if (part.kind === "attachment") {
@@ -136,7 +137,7 @@ export function normalizeMessagePayload(payload: MessagePayload | LegacyMessageP
   const parts: MessagePart[] = [];
   if (legacy.text !== undefined && typeof legacy.text !== "string") throw new DiagnosticError("MESSAGE_TEXT_INVALID");
   const legacyText = legacy.text?.trim() ?? "";
-  if (legacyText.length > 16_000) throw new DiagnosticError("MESSAGE_TEXT_LIMIT_EXCEEDED");
+  if (legacyText.length > MAX_MESSAGE_TEXT_LENGTH) throw new DiagnosticError("MESSAGE_TEXT_LIMIT_EXCEEDED");
   if (legacyText) parts.push({ part_id: `${fallbackId}:text`, kind: "text", text: legacyText });
   if (legacy.attachment) {
     const attachment = normalizeAttachmentMetadata(legacy.attachment);
