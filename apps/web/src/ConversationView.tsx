@@ -4,7 +4,9 @@ import { Button, Dialog, DialogTrigger, FileTrigger, Heading, Menu, MenuItem, Me
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { IconArrowLeft, IconDots, IconDownload, IconFile, IconPaperclip, IconSearch, IconSend, IconX } from "@tabler/icons-react";
 import type { LocalMessage } from "@edgechat/db";
-import { attachmentPresentation, embeddedImagePreviewUrl, messageAttachments, normalizeMessagePayload, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
+import { TextPreview } from "./TextPreview";
+import { useComposerDraft } from "./useComposerDraft";
+import { MAX_MESSAGE_TEXT_LENGTH, attachmentPresentation, embeddedImagePreviewUrl, messageAttachments, normalizeMessagePayload, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
 import type { RoomId } from "@edgechat/protocol";
 import type { ServerRoom, SessionIdentity } from "@edgechat/sync";
 import type { BrowserMessagingRuntime, RuntimeConnection } from "@edgechat/client-runtime";
@@ -87,6 +89,9 @@ function AttachmentView({ runtime, attachment }: { runtime: BrowserMessagingRunt
     </DialogTrigger>;
   }
   if (url && presentation === "audio") return <audio src={url} controls className="max-w-full" />;
+  if (/\.(txt|md|markdown)$/i.test(attachment.name)) {
+    return <TextPreview name={attachment.name} size={attachment.size} open={open} blob={blob} url={url} error={error} />;
+  }
   if (url) return <a href={url} download={attachment.name} className="flex min-h-11 items-center gap-2 rounded-lg bg-black/5 px-3 text-sm font-medium"><IconDownload className="size-4" />{attachment.name}</a>;
   return <div className="relative">
     <Button onPress={() => void open()} isDisabled={busy} className="flex min-h-11 max-w-full items-center gap-2 rounded-lg bg-black/5 px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand">
@@ -143,12 +148,33 @@ function MessageRow({ runtime, message, own }: { runtime: BrowserMessagingRuntim
   </article>;
 }
 
+function PendingFile({ file, sending, remove }: { file: File; sending: boolean; remove(): void }) {
+  const [thumbnail, setThumbnail] = useState("");
+  useEffect(() => {
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type)) return;
+    const url = URL.createObjectURL(file);
+    setThumbnail(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <ActionButton variant="quiet" aria-label={`移除附件：${file.name}`} isDisabled={sending} onPress={remove}
+    className="flex max-w-64 shrink-0 items-center gap-2 rounded-lg bg-neutral-100 px-2.5 text-xs">
+    {thumbnail && <img src={thumbnail} alt="" className="size-9 rounded object-cover" />}
+    <span className="truncate">{file.name}</span><IconX className="size-4 shrink-0" />
+  </ActionButton>;
+}
+
 export function ConversationView({ connection, runtime, room, session, messages, loading, jumpMessageId, onJumpComplete, onSearch, onResolveRequest, onBack, onSend, onLoadOlder }: Props) {
   const timeline = useRef<VirtuosoHandle>(null);
   const atBottom = useRef(true);
   const loadingOlder = useRef(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState("");
+  const { text, setText, draftError, clearSentDraft } = useComposerDraft(runtime.db, room.room_id);
+  const remaining = MAX_MESSAGE_TEXT_LENGTH - text.trim().length;
+  const [away, setAway] = useState(false);
+  const [lastSeen, setLastSeen] = useState<string>();
+  const seenIndex = away && lastSeen ? messages.findIndex((message) => message.message_id === lastSeen) : -1;
+  const newCount = seenIndex < 0 ? 0 : messages.length - seenIndex - 1;
+  const [dragging, setDragging] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [composerError, setComposerError] = useState("");
@@ -223,7 +249,7 @@ export function ConversationView({ connection, runtime, room, session, messages,
     if (!outgoing) return;
     if ("error" in outgoing) { setComposerError(outgoing.error ?? ""); return; }
     setSending(true);
-    try { setComposerError(""); await onSend(outgoing.content, outgoing.files); setText(""); setFiles([]); }
+    try { setComposerError(""); await onSend(outgoing.content, outgoing.files); clearSentDraft(); setFiles([]); }
     catch { setComposerError("消息发送失败，请重试。"); }
     finally { setSending(false); }
   }
@@ -235,7 +261,12 @@ export function ConversationView({ connection, runtime, room, session, messages,
     finally { setResolvingRequest(false); }
   }
 
+  const attachmentsDisabled = sending || requestCannotSend || room.request_status === "pending";
   function addFiles(list: FileList | null) {
+    if (attachmentsDisabled) {
+      setComposerError(sending ? "请等待当前消息发送完毕。" : "对方接受消息请求后才能发送附件。");
+      return;
+    }
     const incoming = Array.from(list ?? []);
     if (files.length + incoming.length > 10) { setComposerError("每条消息最多添加 10 个文件"); return; }
     if (incoming.some((file) => file.size > 25 * 1024 * 1024)) { setComposerError("单个文件不能超过 25 MB"); return; }
@@ -255,7 +286,27 @@ export function ConversationView({ connection, runtime, room, session, messages,
     className: composerInputClass,
   };
 
-  return <section className="fixed inset-x-0 top-[var(--edgechat-viewport-top,0px)] grid h-[var(--edgechat-viewport-height,100dvh)] min-h-0 grid-rows-[auto_1fr_auto] bg-chat md:static md:h-dvh" aria-label="当前对话">
+  return <section className="fixed inset-x-0 top-[var(--edgechat-viewport-top,0px)] grid h-[var(--edgechat-viewport-height,100dvh)] min-h-0 grid-rows-[auto_1fr_auto] bg-chat md:static md:h-dvh" aria-label="当前对话"
+    onPaste={(event) => {
+      if (!event.clipboardData.files.length) return;
+      event.preventDefault();
+      addFiles(event.clipboardData.files);
+    }}
+    onDragOver={(event) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      setDragging(true);
+    }}
+    onDragLeave={(event) => {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+    }}
+    onDrop={(event) => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      setDragging(false);
+      addFiles(event.dataTransfer.files);
+    }}>
+    {dragging && <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-brand-soft/90 font-semibold text-brand">松开以添加附件</div>}
     <div className="bg-white pt-[env(safe-area-inset-top)] md:pt-0"><header className="flex min-h-16 items-center gap-2 border-b border-black/5 px-2 sm:px-4">
       <ActionButton variant="icon" aria-label="返回对话列表" onPress={onBack} className="md:hidden"><IconArrowLeft className="size-5" /></ActionButton>
       <div className="min-w-0 flex-1">
@@ -264,25 +315,35 @@ export function ConversationView({ connection, runtime, room, session, messages,
       </div>
       <ActionButton variant="icon" aria-label="搜索当前对话" onPress={onSearch}><IconSearch className="size-5" /></ActionButton>
     </header>{room.request_status === "pending" && room.request_role === "recipient" && <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950"><p className="min-w-0 flex-1">接受后才能回复或收发附件。</p><ActionButton variant="quiet" isDisabled={resolvingRequest} onPress={() => void resolveRequest("rejected")} className="h-9">拒绝</ActionButton><ActionButton isDisabled={resolvingRequest} onPress={() => void resolveRequest("accepted")} className="h-9">接受</ActionButton></div>}{room.request_status === "pending" && room.request_role === "requester" && requestCannotSend && <p className="border-b border-black/5 bg-white px-4 py-2 text-center text-xs text-muted">等待对方接受消息请求</p>}</div>
-    <div className="min-h-0">
+    <div className="relative min-h-0">
       {!messages.length ? <div className="grid h-full place-items-center p-8 text-center text-sm text-muted" role="status">{loading ? "正在读取消息…" : "还没有消息。发出第一条端到端加密消息。"}</div> :
         <Virtuoso key={`${room.room_id}:${anchor.generation}`} ref={timeline} className="h-full overscroll-contain"
           data={messages} firstItemIndex={anchor.index} initialTopMostItemIndex={{ index: "LAST", align: "end" }}
           computeItemKey={(_, message) => message.message_id} followOutput="auto"
-          atBottomStateChange={(value) => { atBottom.current = value; }}
+          atBottomStateChange={(value) => { atBottom.current = value;
+            setAway(!value);
+            if (!value) setLastSeen(messages.at(-1)?.message_id); }}
           atTopStateChange={(value) => { if (value) void loadOlder(); }}
           itemContent={(_, message) => <div data-message-id={message.message_id} className={jumpMessageId === message.message_id ? "rounded-2xl ring-2 ring-brand/40" : ""}><MessageRow runtime={runtime} message={message} own={message.sender === session.user_id} /></div>}
         />}
+      {away && messages.length > 0 && <ActionButton variant="quiet" className="absolute bottom-3 right-4 rounded-full bg-white px-4 shadow-md"
+        onPress={() => timeline.current?.scrollToIndex({ index: "LAST", align: "end" })}>
+        {newCount ? `${newCount} 条新消息 ↓` : "回到底部 ↓"}
+      </ActionButton>}
     </div>
     <div className="border-t border-black/5 bg-white px-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-2">
+      {draftError && <p role="alert" className="mb-2 text-xs text-red-700">{draftError}</p>}
+      {remaining <= 1000 && <p className="mb-1 text-right text-xs text-muted">{remaining < 0
+        ? `已超出 ${-remaining} 个字符，发送时可转为文本文件` : `还可输入 ${remaining} 个字符`}</p>}
       {composerError && <p role="alert" className="mb-2 text-xs text-red-700">{composerError}</p>}
-      {files.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto">{files.map((file, index) => <ActionButton key={`${file.name}:${index}`} variant="quiet" onPress={() => setFiles((current) => current.filter((_, item) => item !== index))} className="h-8 shrink-0 rounded-lg bg-neutral-100 px-2.5 text-xs">{file.name} ×</ActionButton>)}</div>}
+      {files.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto">{files.map((file, index) => <PendingFile key={`${file.name}:${index}`} file={file} sending={sending}
+        remove={() => setFiles((current) => current.filter((_, item) => item !== index))} />)}</div>}
       <div className="flex items-end gap-1.5">
-        <FileTrigger allowsMultiple onSelect={addFiles}><ActionButton variant="icon" aria-label="添加附件" isDisabled={requestCannotSend}><IconPaperclip className="size-5" /></ActionButton></FileTrigger>
-        {!files.length && <VoiceRecorder contextId={room.room_id} disabled={sending || requestCannotSend} onRecorded={(file) => setFiles([file])} onError={setComposerError} />}
+        <FileTrigger allowsMultiple onSelect={addFiles}><ActionButton variant="icon" aria-label="添加附件" isDisabled={attachmentsDisabled}><IconPaperclip className="size-5" /></ActionButton></FileTrigger>
+        {!files.length && <VoiceRecorder contextId={room.room_id} disabled={attachmentsDisabled} onRecorded={(file) => setFiles([file])} onError={setComposerError} />}
         <div className="min-w-0 flex-1">
           <Suspense fallback={<div className="min-h-11 rounded-2xl bg-neutral-100" role="status">正在加载输入框…</div>}>
-            <ChatInput {...inputInteraction} aria-label="消息输入" value={text} onChange={setText} disabled={requestCannotSend}
+            <ChatInput {...inputInteraction} aria-label="消息输入" value={text} onChange={setText} readOnly={sending} disabled={requestCannotSend}
               ref={(input) => { composerRef.current = input instanceof HTMLTextAreaElement ? input : null; }} />
           </Suspense>
         </div>
