@@ -18,7 +18,7 @@ try {
   await page.goto(origin.href);
   await page.getByLabel("显示名称").fill("邀请管理员");
   await page.getByRole("button", { name: "创建账户" }).click();
-  const identity = page.locator('header p[title^="@"]');
+  const identity = page.locator('aside footer p[title^="@"]');
   await identity.waitFor();
   const userId = await identity.getAttribute("title");
   await page.getByRole("button", { name: "设置", exact: true }).click();

@@ -26,7 +26,7 @@ async function register(displayName) {
   await page.goto(baseUrl);
   await page.getByLabel("显示名称").fill(displayName);
   await page.getByRole("button", { name: "创建账户" }).click();
-  const identity = page.locator('header p[title^="@"]');
+  const identity = page.locator('aside footer p[title^="@"]');
   await identity.waitFor({ state: "visible", timeout: 30_000 });
   return { page, userId: await identity.getAttribute("title"), displayName };
 }
@@ -59,13 +59,13 @@ try {
   }
   const posted = alice.page.waitForResponse((response) => response.status() === 201 && /\/api\/v1\/rooms\/[^/]+\/events$/.test(new URL(response.url()).pathname));
   await alice.page.getByRole("button", { name: "发送" }).click();
-  await alice.page.getByText(text, { exact: true }).waitFor({ timeout: 15_000 });
+  await alice.page.getByRole("region", { name: "当前对话" }).getByText(text, { exact: true }).waitFor({ timeout: 15_000 });
   const { event: postedEvent } = await (await posted).json();
 
   await bob.page.getByText(alice.displayName, { exact: true }).waitFor({ timeout: 20_000 });
   const notificationHash = `#message?${new URLSearchParams({ room: postedEvent.room_id, seq: String(postedEvent.seq) })}`;
   await bob.page.evaluate((hash) => { location.hash = hash; }, notificationHash);
-  await bob.page.getByText(text, { exact: true }).waitFor({ timeout: 20_000 });
+  await bob.page.getByRole("region", { name: "当前对话" }).getByText(text, { exact: true }).waitFor({ timeout: 20_000 });
   await bob.page.getByRole("button", { name: "接受", exact: true }).click();
   await bob.page.getByRole("button", { name: "接受", exact: true }).waitFor({ state: "detached", timeout: 15_000 });
 
@@ -91,13 +91,13 @@ try {
   await bob.page.getByRole("region", { name: "当前对话" }).getByText("正在恢复加密状态…", { exact: true }).waitFor({ state: "hidden", timeout: 30_000 });
   await bob.page.unroute(mlsAsset);
   await startupCdp.detach();
-  await bob.page.locator('header p[title^="@"]').waitFor({ timeout: 30_000 });
-  await bob.page.getByText(text, { exact: true }).waitFor({ timeout: 20_000 });
+  await bob.page.locator('aside footer p[title^="@"]').waitFor({ timeout: 30_000 });
+  await bob.page.getByRole("region", { name: "当前对话" }).getByText(text, { exact: true }).waitFor({ timeout: 20_000 });
 
   await bob.page.getByRole("button", { name: "搜索当前对话" }).click();
   await bob.page.getByLabel("关键词").fill("E2EE smoke");
   await bob.page.getByRole("button", { name: new RegExp(text) }).click();
-  await bob.page.getByText(text, { exact: true }).waitFor({ timeout: 10_000 });
+  await bob.page.getByRole("region", { name: "当前对话" }).getByText(text, { exact: true }).waitFor({ timeout: 10_000 });
 
   const chooserPromise = alice.page.waitForEvent("filechooser");
   await alice.page.getByRole("button", { name: "添加附件" }).click();
@@ -151,7 +151,7 @@ try {
   await bob.page.getByRole("button", { name: "添加账户通行密钥" }).click();
   await bob.page.getByText(/账户通行密钥已添加/).waitFor();
   await bob.page.getByRole("button", { name: "关闭设置" }).click();
-  await bob.page.getByRole("button", { name: "已保存消息" }).click();
+  await bob.page.locator("footer").getByRole("button", { name: "已保存消息" }).click();
   await bob.page.getByRole("heading", { name: "已保存消息" }).waitFor({ timeout: 20_000 });
   const savedText = `Saved locally ${Date.now()}`;
   await bob.page.getByLabel("消息输入").fill(savedText);
@@ -193,7 +193,7 @@ try {
   await bob.page.getByRole("button", { name: "指纹一致，用通行密钥批准" }).click();
   await bob.page.getByText(/设备已批准/).waitFor({ timeout: 30_000 });
   await bob.page.getByRole("button", { name: "关闭设置" }).click();
-  const linkedIdentity = linked.locator('header p[title^="@"]');
+  const linkedIdentity = linked.locator('aside footer p[title^="@"]');
   await linkedIdentity.waitFor({ timeout: 30_000 });
   assert.equal(await linkedIdentity.getAttribute("title"), bob.userId);
   await linked.getByRole("button", { name: "已保存消息", exact: true }).first().click();
@@ -219,7 +219,7 @@ try {
       .map((element) => ({ label: element.getAttribute("aria-label"), width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })),
   }));
   assert.equal(compactList.scrollWidth, compactList.innerWidth);
-  assert.deepEqual(compactList.visibleActions.map((action) => action.label), ["搜索所有消息", "新建对话", "更多操作"]);
+  assert.deepEqual(compactList.visibleActions.map((action) => action.label), ["更多操作", "搜索所有消息", "新建对话"]);
   assert.ok(compactList.visibleActions.every((action) => action.width >= 44 && action.height >= 44));
   await bob.page.getByRole("button", { name: "更多操作" }).click();
   await bob.page.getByRole("menuitem", { name: "已保存消息" }).click();
@@ -275,12 +275,12 @@ try {
   await bob.page.getByRole("button", { name: "退出登录" }).click();
   await bob.page.getByText("登录", { exact: true }).first().click();
   await bob.page.getByRole("button", { name: /用通行密钥登录/ }).click();
-  await bob.page.locator('header p[title^="@"]').waitFor();
+  await bob.page.locator('aside footer p[title^="@"]').waitFor();
   const secondTab = await bob.page.context().newPage();
   await secondTab.goto(baseUrl);
   await secondTab.getByRole("heading", { name: "EdgeChat 已在另一个标签页打开" }).waitFor();
   await bob.page.close();
-  const resumedIdentity = secondTab.locator('header p[title^="@"]');
+  const resumedIdentity = secondTab.locator('aside footer p[title^="@"]');
   await resumedIdentity.waitFor({ timeout: 30_000 });
   assert.equal(await resumedIdentity.getAttribute("title"), bob.userId);
   await secondTab.getByRole("button", { name: "已保存消息", exact: true }).first().click();

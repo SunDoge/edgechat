@@ -4,6 +4,7 @@ import { Button, Dialog, DialogTrigger, FileTrigger, Heading, Menu, MenuItem, Me
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { IconArrowLeft, IconDots, IconDownload, IconFile, IconPaperclip, IconSearch, IconSend, IconX } from "@tabler/icons-react";
 import type { LocalMessage } from "@edgechat/db";
+import { RoomAvatar } from "./RoomAvatar";
 import { TextPreview } from "./TextPreview";
 import { useComposerDraft } from "./useComposerDraft";
 import { MAX_MESSAGE_TEXT_LENGTH, attachmentPresentation, embeddedImagePreviewUrl, messageAttachments, normalizeMessagePayload, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
@@ -16,7 +17,7 @@ import { VoiceRecorder } from "./VoiceRecorder";
 import { copyText } from "./CopyButton";
 
 const ChatInput = lazy(() => import("./ChatInput"));
-const composerInputClass = "block max-h-32 min-h-11 w-full resize-none rounded-2xl bg-neutral-100 px-4 py-2.5 text-base/6 text-ink outline-none focus:ring-2 focus:ring-brand disabled:text-muted";
+const composerInputClass = "block max-h-32 min-h-11 w-full resize-none rounded-2xl bg-transparent px-2 py-2.5 text-base/6 text-ink outline-none focus:ring-2 focus:ring-brand disabled:text-muted";
 
 type Props = {
   connection: RuntimeConnection;
@@ -101,7 +102,16 @@ function AttachmentView({ runtime, attachment }: { runtime: BrowserMessagingRunt
   </div>;
 }
 
-function MessageRow({ runtime, message, own }: { runtime: BrowserMessagingRuntime; message: LocalMessage; own: boolean }) {
+function dateLabel(timestamp: number) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  if (today.toDateString() === date.toDateString()) return "今天";
+  today.setDate(today.getDate() - 1);
+  if (today.toDateString() === date.toDateString()) return "昨天";
+  return date.toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+}
+
+function MessageRow({ runtime, message, own, senderName }: { senderName?: string; runtime: BrowserMessagingRuntime; message: LocalMessage; own: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   useEffect(() => {
@@ -121,17 +131,18 @@ function MessageRow({ runtime, message, own }: { runtime: BrowserMessagingRuntim
     if (!copied && canExpand) setExpanded(true);
     setCopyStatus(copied ? "已复制消息" : "无法自动复制，请长按消息复制。");
   }
-  return <article className={`flex px-4 py-1 ${own ? "justify-end" : "justify-start"}`} aria-label={own ? "你发送的消息" : `${message.sender} 发送的消息`}>
-    <div className={`min-w-0 max-w-[min(82%,36rem)] rounded-2xl px-3.5 py-2.5 text-ink shadow-sm ring-1 ring-black/5 selection:bg-amber-300 selection:text-ink ${own ? "rounded-br-md bg-blue-100" : "rounded-bl-md bg-white"}`}>
+  return <article className={`chat-line mx-auto flex max-w-[54rem] px-3 py-[3px] sm:px-6 ${own ? "justify-end" : "justify-start"}`} aria-label={own ? "你发送的消息" : `${message.sender} 发送的消息`}>
+    <div className={`chat-bubble ${own ? "outgoing" : "incoming"}`}>
+      {senderName && <p className="mb-0.5 truncate text-sm font-semibold text-brand">{senderName}</p>}
       {message.deleted_at ? <p className="text-sm italic opacity-60">此消息已撤回</p> : <>
-        {text && <p className="whitespace-pre-wrap break-words text-[15px]/6">{canExpand && !expanded ? `${preview}…` : text}</p>}
+        {text && <p className="message-copy whitespace-pre-wrap text-[15px]/[1.48] [overflow-wrap:anywhere]">{canExpand && !expanded ? `${preview}…` : text}</p>}
         {attachments.length > 0 && <div className={`grid gap-2 ${message.plaintext ? "mt-2" : ""}`}>{attachments.map((attachment) => <AttachmentView key={attachment.id} runtime={runtime} attachment={attachment} />)}</div>}
       </>}
-      <time className="mt-1 block text-right text-[10px] text-muted">{new Date(Number(message.created_at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+      <time className="bubble-time">{new Date(Number(message.created_at)).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>
     </div>
     {text && <div className={`shrink-0 self-end ${own ? "order-first" : ""}`}>
       <MenuTrigger>
-        <ActionButton variant="icon" aria-label="消息操作" className="text-muted"><IconDots className="size-4" /></ActionButton>
+        <ActionButton variant="icon" aria-label="消息操作" className="bubble-menu text-muted"><IconDots className="size-4" /></ActionButton>
         <Popover placement={own ? "top end" : "top start"} className="z-40 min-w-32 rounded-xl bg-white p-1 shadow-lg ring-1 ring-black/10">
           <Menu aria-label="消息操作" className="outline-none" onAction={(key) => {
             if (key === "copy") void copy();
@@ -286,7 +297,7 @@ export function ConversationView({ connection, runtime, room, session, messages,
     className: composerInputClass,
   };
 
-  return <section className="fixed inset-x-0 top-[var(--edgechat-viewport-top,0px)] grid h-[var(--edgechat-viewport-height,100dvh)] min-h-0 grid-rows-[auto_1fr_auto] bg-chat md:static md:h-dvh" aria-label="当前对话"
+  return <section className="fixed inset-x-0 top-[var(--edgechat-viewport-top,0px)] grid h-[var(--edgechat-viewport-height,100dvh)] min-h-0 grid-rows-[auto_1fr_auto] chat-paper min-w-0 md:static md:h-dvh" aria-label="当前对话"
     onPaste={(event) => {
       if (!event.clipboardData.files.length) return;
       event.preventDefault();
@@ -307,16 +318,17 @@ export function ConversationView({ connection, runtime, room, session, messages,
       addFiles(event.dataTransfer.files);
     }}>
     {dragging && <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-brand-soft/90 font-semibold text-brand">松开以添加附件</div>}
-    <div className="bg-white pt-[env(safe-area-inset-top)] md:pt-0"><header className="flex min-h-16 items-center gap-2 border-b border-black/5 px-2 sm:px-4">
+    <div className="relative z-10 bg-white shadow-sm pt-[env(safe-area-inset-top)] md:pt-0"><header className="flex min-h-16 items-center gap-2 border-b border-black/5 px-2 sm:px-4">
       <ActionButton variant="icon" aria-label="返回对话列表" onPress={onBack} className="md:hidden"><IconArrowLeft className="size-5" /></ActionButton>
-      <div className="min-w-0 flex-1">
+      <RoomAvatar small room={room} title={roomTitle(room, session.user_id)} />
+      <div className="ml-1 min-w-0 flex-1">
         <h1 className="truncate font-semibold text-ink">{roomTitle(room, session.user_id)}</h1>
-        <div className="flex items-center gap-2"><ConnectionStatus connection={connection} /><span className="hidden text-[11px] text-muted sm:inline">· 端到端加密 · {room.purpose === "saved" ? "仅自己的设备" : `${room.members.length} 位成员`}</span></div>
+        <div className="flex items-center gap-2 whitespace-nowrap"><ConnectionStatus connection={connection} /><span className="text-[11px] text-muted truncate">· 端到端加密<span className="hidden sm:inline"> · {room.purpose === "saved" ? "仅自己的设备" : `${room.members.length} 位成员`}</span></span></div>
       </div>
       <ActionButton variant="icon" aria-label="搜索当前对话" onPress={onSearch}><IconSearch className="size-5" /></ActionButton>
     </header>{room.request_status === "pending" && room.request_role === "recipient" && <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950"><p className="min-w-0 flex-1">接受后才能回复或收发附件。</p><ActionButton variant="quiet" isDisabled={resolvingRequest} onPress={() => void resolveRequest("rejected")} className="h-9">拒绝</ActionButton><ActionButton isDisabled={resolvingRequest} onPress={() => void resolveRequest("accepted")} className="h-9">接受</ActionButton></div>}{room.request_status === "pending" && room.request_role === "requester" && requestCannotSend && <p className="border-b border-black/5 bg-white px-4 py-2 text-center text-xs text-muted">等待对方接受消息请求</p>}</div>
     <div className="relative min-h-0">
-      {!messages.length ? <div className="grid h-full place-items-center p-8 text-center text-sm text-muted" role="status">{loading ? "正在读取消息…" : "还没有消息。发出第一条端到端加密消息。"}</div> :
+      {!messages.length ? <div className="grid h-full place-items-center p-6 text-center" role="status"><span className="chat-date">{loading ? "正在读取消息…" : "发送第一条端到端加密消息"}</span></div> :
         <Virtuoso key={`${room.room_id}:${anchor.generation}`} ref={timeline} className="h-full overscroll-contain"
           data={messages} firstItemIndex={anchor.index} initialTopMostItemIndex={{ index: "LAST", align: "end" }}
           computeItemKey={(_, message) => message.message_id} followOutput="auto"
@@ -324,21 +336,31 @@ export function ConversationView({ connection, runtime, room, session, messages,
             setAway(!value);
             if (!value) setLastSeen(messages.at(-1)?.message_id); }}
           atTopStateChange={(value) => { if (value) void loadOlder(); }}
-          itemContent={(_, message) => <div data-message-id={message.message_id} className={jumpMessageId === message.message_id ? "rounded-2xl ring-2 ring-brand/40" : ""}><MessageRow runtime={runtime} message={message} own={message.sender === session.user_id} /></div>}
+          itemContent={(index, message) => {
+            const previous = messages[index - anchor.index - 1];
+            const newDay = !previous || new Date(Number(message.created_at)).toDateString() !== new Date(Number(previous.created_at)).toDateString();
+            const own = message.sender === session.user_id;
+            const showName = !own && room.kind === "group" && (newDay || previous.sender !== message.sender);
+            return <div data-message-id={message.message_id} className={jumpMessageId === message.message_id ? "bg-brand/15" : ""}>
+              {newDay && <div className="flex justify-center py-3"><span className="chat-date">{dateLabel(Number(message.created_at))}</span></div>}
+              <MessageRow runtime={runtime} message={message} own={own}
+                senderName={showName ? room.members.find(member => member.user_id === message.sender)?.display_name ?? message.sender : undefined} />
+            </div>;
+          }}
         />}
       {away && messages.length > 0 && <ActionButton variant="quiet" className="absolute bottom-3 right-4 rounded-full bg-white px-4 shadow-md"
         onPress={() => timeline.current?.scrollToIndex({ index: "LAST", align: "end" })}>
         {newCount ? `${newCount} 条新消息 ↓` : "回到底部 ↓"}
       </ActionButton>}
     </div>
-    <div className="border-t border-black/5 bg-white px-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-2">
+    <div className="chat-composer">
       {draftError && <p role="alert" className="mb-2 text-xs text-red-700">{draftError}</p>}
       {remaining <= 1000 && <p className="mb-1 text-right text-xs text-muted">{remaining < 0
         ? `已超出 ${-remaining} 个字符，发送时可转为文本文件` : `还可输入 ${remaining} 个字符`}</p>}
       {composerError && <p role="alert" className="mb-2 text-xs text-red-700">{composerError}</p>}
       {files.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto">{files.map((file, index) => <PendingFile key={`${file.name}:${index}`} file={file} sending={sending}
         remove={() => setFiles((current) => current.filter((_, item) => item !== index))} />)}</div>}
-      <div className="flex items-end gap-1.5">
+      <div className="flex items-end gap-0.5 text-muted">
         <FileTrigger allowsMultiple onSelect={addFiles}><ActionButton variant="icon" aria-label="添加附件" isDisabled={attachmentsDisabled}><IconPaperclip className="size-5" /></ActionButton></FileTrigger>
         {!files.length && <VoiceRecorder contextId={room.room_id} disabled={attachmentsDisabled} onRecorded={(file) => setFiles([file])} onError={setComposerError} />}
         <div className="min-w-0 flex-1">
@@ -347,7 +369,7 @@ export function ConversationView({ connection, runtime, room, session, messages,
               ref={(input) => { composerRef.current = input instanceof HTMLTextAreaElement ? input : null; }} />
           </Suspense>
         </div>
-        <ActionButton variant="icon" aria-label="发送" isDisabled={sending || requestCannotSend || (!text.trim() && !files.length)} onPress={() => void submit()} className="bg-brand text-white hover:bg-brand-strong disabled:bg-neutral-200 disabled:text-neutral-400"><IconSend className="size-5" /></ActionButton>
+        <ActionButton variant="icon" aria-label="发送" isDisabled={sending || requestCannotSend || (!text.trim() && !files.length)} onPress={() => void submit()} className="chat-send"><IconSend className="size-5" /></ActionButton>
       </div>
     </div>
   </section>;

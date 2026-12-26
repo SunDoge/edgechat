@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconBookmark, IconDotsVertical, IconMessageCircle, IconPlus, IconRefresh, IconSearch, IconSettings, IconUsers } from "@tabler/icons-react";
-import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { ChatSidebar, titleForRoom } from "./ChatSidebar";
 import { WebCryptoMessagingCore } from "@edgechat/messaging-core";
 import type { BrowserMessagingRuntime, RuntimeSnapshot } from "@edgechat/client-runtime";
 import { applyPwaUpdate, dismissPwaUpdate, subscribePwaUpdates, type PwaUpdateState } from "@edgechat/client-runtime/pwa-lifecycle";
@@ -14,7 +13,6 @@ import { AuthScreen } from "./AuthScreen";
 import type { AuthResult } from "./auth-model";
 import { ActionButton } from "./ui";
 import { createAppStore } from "./app-store";
-import { ConnectionStatus } from "./ConnectionStatus";
 import { parseDevicePairingHash } from "./device-pairing-link";
 import { parseNotificationTarget } from "./notification-route";
 
@@ -24,12 +22,6 @@ const SearchDialog = lazy(() => import("./SearchDialog").then(({ SearchDialog })
 const SettingsDialog = lazy(() => import("./SettingsDialog").then(({ SettingsDialog }) => ({ default: SettingsDialog })));
 
 type Props = { profile: LocalProfile; initialToken: string | null };
-
-function titleForRoom(room: RuntimeSnapshot["rooms"][number], ownUserId: string): string {
-  if (room.name) return room.name;
-  if (room.purpose === "saved") return "已保存消息";
-  return room.members.filter((member) => member.user_id !== ownUserId).map((member) => member.display_name).join("、") || "对话";
-}
 
 export function App({ profile, initialToken }: Props) {
   const api = useMemo(() => new ApiClient("", initialToken), [initialToken]);
@@ -342,56 +334,13 @@ export function App({ profile, initialToken }: Props) {
 
   const visibleRoomId = selectedId ?? (!runtime ? notificationTarget?.roomId : null);
   const selected = rooms.find((room) => room.room_id === visibleRoomId) ?? null;
-  return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[20rem_minmax(0,1fr)]">
-    <aside className={`${selected ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col overflow-hidden border-r border-brand-strong/10 bg-white`}>
-      <header className="flex min-h-16 min-w-0 items-center justify-between border-b border-black/5 px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top))] sm:px-4 md:flex-wrap md:gap-y-1 md:pt-4">
-        <div className="min-w-0 flex-1 md:basis-full"><h1 className="text-lg font-semibold tracking-tight text-ink">消息</h1><p className="truncate text-xs text-muted" title={sessionState.session.user_id}>{sessionState.session.display_name}</p><ConnectionStatus connection={connection} /></div>
-        <div className="hidden w-full items-center justify-between md:flex"><ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="已保存消息" onPress={() => void openSavedMessages()}><IconBookmark className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="设置" onPress={() => setSettingsOpen(true)}><IconSettings className="size-5" /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="刷新对话" onPress={() => void runtime?.refreshRooms()}><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} /></ActionButton><ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton></div>
-        <div className="flex shrink-0 md:hidden">
-          <ActionButton variant="icon" isDisabled={!runtime} aria-label="搜索所有消息" onPress={() => setSearchRoomId("all")}><IconSearch className="size-5" /></ActionButton>
-          <ActionButton variant="icon" isDisabled={!runtime} aria-label="新建对话" onPress={() => setNewConversation(true)}><IconPlus className="size-5" /></ActionButton>
-          <MenuTrigger>
-            <ActionButton variant="icon" isDisabled={!runtime} aria-label="更多操作"><IconDotsVertical className="size-5" /></ActionButton>
-            <Popover placement="bottom end" className="z-50 min-w-44 rounded-xl bg-white p-1 shadow-xl ring-1 ring-black/10 outline-none">
-              <Menu aria-label="更多操作" onAction={(key) => {
-                if (key === "saved") void openSavedMessages();
-                if (key === "settings") setSettingsOpen(true);
-                if (key === "refresh") void runtime?.refreshRooms();
-              }} className="outline-none">
-                <MenuItem id="saved" className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-ink outline-none focus:bg-neutral-100"><IconBookmark className="size-5" />已保存消息</MenuItem>
-                <MenuItem id="refresh" className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-ink outline-none focus:bg-neutral-100"><IconRefresh className={`size-5 ${loadingRooms ? "animate-spin" : ""}`} />刷新对话</MenuItem>
-                <MenuItem id="settings" className="flex min-h-11 cursor-default items-center gap-3 rounded-lg px-3 text-sm text-ink outline-none focus:bg-neutral-100"><IconSettings className="size-5" />设置</MenuItem>
-              </Menu>
-            </Popover>
-          </MenuTrigger>
-        </div>
-      </header>
-      {error && <p role="alert" className="m-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      <nav aria-label="对话列表" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {!runtime && <p role="status" className="px-3 py-2 text-xs text-muted">正在恢复加密状态…</p>}
-        {rooms.length ? rooms.map((room) => {
-          const saved = room.purpose === "saved";
-          const group = room.kind === "group";
-          const title = titleForRoom(room, sessionState.session.user_id);
-          return <ActionButton key={room.room_id} variant="quiet" isDisabled={!runtime}
-            aria-current={selectedId === room.room_id ? "true" : undefined}
-            onPress={() => setSelectedId(room.room_id)}
-            className="flex min-h-16 w-full items-center gap-3 rounded-xl text-left aria-current:bg-brand-soft">
-            <span aria-hidden="true" className={`grid size-11 shrink-0 place-items-center rounded-2xl font-semibold ${saved ? "bg-brand text-white" : group ? "bg-teal-50 text-teal-800" : "bg-brand-soft text-brand"}`}>
-              {saved ? <IconBookmark className="size-5" /> : group ? <IconUsers className="size-5" /> : Array.from(title)[0]}
-            </span>
-            <span className="min-w-0 flex-1">
-              <strong className="block truncate text-[15px] font-semibold text-ink">{title}</strong>
-              <span className="mt-0.5 block truncate text-xs text-muted">{saved ? "仅自己可见" : group ? `${room.members.length} 位成员` : "端到端加密"}</span>
-            </span>
-          </ActionButton>;
-        }) : runtime && <div className="grid justify-items-center gap-3 px-4 py-12">
-          <p className="text-sm font-medium text-ink">还没有对话</p>
-          <ActionButton onPress={() => setNewConversation(true)}>开始第一段对话</ActionButton>
-        </div>}
-      </nav>
-    </aside>
-    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView key={JSON.stringify([sessionState.session.device_id, selected.room_id])} connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header></section> : <section className="hidden place-items-center md:grid"><div className="text-center"><IconMessageCircle className="mx-auto size-8 text-brand" /><h2 className="mt-3 font-semibold text-ink">选择一段对话</h2><p className="mt-1 text-sm text-muted">消息经 MLS 加密后发送</p></div></section>}
+  return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[clamp(19rem,30vw,25rem)_minmax(0,1fr)]">
+    <ChatSidebar key={sessionState.session.device_id} runtime={runtime} session={sessionState.session} connection={connection}
+      rooms={rooms} selectedId={selected?.room_id ?? null} error={error} loadingRooms={loadingRooms} onSelect={setSelectedId}
+      onCreate={() => setNewConversation(true)} onSettings={() => setSettingsOpen(true)} onSaved={() => void openSavedMessages()}
+      onSearch={() => setSearchRoomId("all")} />
+
+    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView key={JSON.stringify([sessionState.session.device_id, selected.room_id])} connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header></section> : <section className="chat-paper hidden place-items-center md:grid"><h2 className="chat-date">选择一段对话，开始聊天</h2></section>}
     {newConversation && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog runtime={runtime} onClose={() => setNewConversation(false)} onCreated={(roomId) => { setNewConversation(false); setSelectedId(roomId); }} /></Suspense>}
     {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => setSearchRoomId(null)} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
     {settingsOpen && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog accessToken={sessionState.token} runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
