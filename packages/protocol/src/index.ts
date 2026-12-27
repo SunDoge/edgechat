@@ -385,6 +385,10 @@ export class LocalFederationTransport implements FederationTransport {
   private assertLocal(domain: string): void { if (domain !== this.localDomain) throw new Error("Federation is disabled in Phase 1"); }
 }
 
+export function isRegistrationInviteCode(value: unknown): value is string {
+  return typeof value === "string" && /^ec_[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 export function isNamespacedUserId(value: string): value is UserId {
   return /^@[a-z0-9_][a-z0-9_.-]{1,30}:[a-z0-9.-]+$/i.test(value);
 }

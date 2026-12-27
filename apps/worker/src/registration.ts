@@ -1,7 +1,7 @@
 import { type Env } from "./env";
 import { HttpError, sha256 } from "./http";
 import { createDatabase } from "./database";
-import { type UserId } from "@edgechat/protocol";
+import { isRegistrationInviteCode, type UserId } from "@edgechat/protocol";
 import { sql } from "kysely";
 
 type RegistrationMode = "open" | "invite" | "closed";
@@ -15,7 +15,7 @@ export async function registrationInviteHash(body: Record<string, unknown>, env:
   if (mode === "closed") throw new HttpError(403, "Registration is closed", "registration_closed");
   if (mode === "open") return null;
   const code = typeof body.invite_code === "string" && body.invite_code.length <= 128 ? body.invite_code.trim() : "";
-  if (!/^ec_[A-Za-z0-9_-]{43}$/.test(code)) throw new HttpError(403, "A valid invitation code is required", "invalid_invite");
+  if (!isRegistrationInviteCode(code)) throw new HttpError(403, "A valid invitation code is required", "invalid_invite");
   const tokenHash = await sha256(code);
   const active = await createDatabase(env.DB).selectFrom("registration_invites").select("invite_id")
     .where("token_hash", "=", tokenHash).where("revoked_at", "is", null)

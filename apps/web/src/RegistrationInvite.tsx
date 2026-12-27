@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { IconTicket } from "@tabler/icons-react";
 import { ActionButton, TextInput } from "./ui";
 import { CopyButton } from "./CopyButton";
-import { isRegistrationInviteCode, registrationInviteUrl } from "./registration-link";
+import { isRegistrationInviteCode } from "@edgechat/protocol";
+import { registrationInviteUrl } from "./registration-link";
 
 export function RegistrationInvite({ accessToken }: { accessToken: string }) {
   const supported = Boolean(window.PublicKeyCredential);
