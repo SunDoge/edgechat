@@ -53,3 +53,25 @@ it("shows an authentication error without exposing an invite link", async () => 
   expect((await screen.findByRole("alert")).textContent).toBe("管理员令牌无效。");
   expect(screen.queryByRole("button", { name: "复制注册链接" })).toBeNull();
 });
+
+it("shares the generated link and keeps it available if the share sheet is cancelled", async () => {
+  const code = `ec_${"b".repeat(43)}`;
+  const share = vi.fn().mockRejectedValue(new DOMException("Dismissed", "AbortError"));
+  Object.defineProperty(navigator, "share", { value: share, configurable: true });
+  try {
+    const issue = vi.fn(async (_url: string, _request: RequestInit) => Response.json({ code }));
+    vi.stubGlobal("fetch", issue);
+    const user = userEvent.setup();
+    render(<RegistrationInvite accessToken="session" />);
+    await user.click(screen.getByRole("button", { name: "创建邀请" }));
+    await user.type(screen.getByLabelText("管理员令牌"), "test-token");
+    await user.click(screen.getByRole("button", { name: "生成注册链接" }));
+    await user.click(await screen.findByRole("button", { name: "分享邀请" }));
+    expect(JSON.parse(String(issue.mock.calls[0][1].body))).not.toHaveProperty("label");
+    expect(share).toHaveBeenCalledWith({ title: "EdgeChat 注册邀请", url: `${location.origin}/#invite=${code}` });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "复制注册链接" })).toBeTruthy();
+  } finally {
+    Reflect.deleteProperty(navigator, "share");
+  }
+});

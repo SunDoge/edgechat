@@ -7,7 +7,7 @@ import { loadIdentity } from "@edgechat/client-storage/vault";
 import { listLocalProfiles, activateLocalProfile, bindLocalProfile, type LocalProfile } from "@edgechat/client-storage/local-profiles";
 import { loginPairedDevice, authenticate, continueDeviceSession, normalizeAccountIdentifier, validateAuthDraft, type AuthMode, type AuthResult } from "./auth-model";
 import { ActionButton, TextInput } from "./ui";
-import { parseRegistrationInviteHash } from "./registration-link";
+import { parseRegistrationInviteHash, readRegistrationInvite } from "./registration-link";
 const DevicePairing = lazy(() => import("./DevicePairing").then(({ DevicePairing }) => ({ default: DevicePairing })));
 
 type Props = {
@@ -65,16 +65,21 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (mode === "register" && registrationMode === "closed") { setError("这个服务器暂未开放注册"); return; }
-    const validationError = validateAuthDraft({ mode, registrationMode, displayName, inviteCode, username, password });
+    let code = "";
+    if (mode === "register" && registrationMode === "invite") {
+      try { code = readRegistrationInvite(inviteCode, location.origin); }
+      catch (cause) { setError((cause as Error).message); return; }
+    }
+    const validationError = validateAuthDraft({ mode, registrationMode, displayName, inviteCode: code, username, password });
     if (validationError) { setError(validationError); return; }
     setBusy(true); setError("");
     try {
-      await onReady(await authenticate({ mode, profileId, displayName, inviteCode, username, password, api, core }));
+      await onReady(await authenticate({ mode, profileId, displayName, inviteCode: code, username, password, api, core }));
       if (mode === "register" && parseRegistrationInviteHash(location.hash)) {
         history.replaceState(history.state, "", location.pathname + location.search);
       }
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === "invalid_invite") setError("邀请码无效、已过期或已用完");
+      if (cause instanceof ApiError && cause.code === "invalid_invite") setError("邀请码无效、已过期或已用完。请向邀请人索取新链接。");
       else if (cause instanceof ApiError && cause.code === "registration_closed") setError("这个服务器暂未开放注册");
       else setError(cause instanceof Error ? cause.message : "无法登录，请稍后重试");
     } finally {
@@ -97,7 +102,7 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
     <section className="w-full max-w-sm rounded-3xl bg-white px-5 py-7 shadow-xl shadow-brand-strong/10 ring-1 ring-brand-strong/8 sm:px-8">
       <header className="mb-7 flex items-center gap-3"><img src="/icon.svg" alt="" width="44" height="44" /><span className="text-xl font-semibold tracking-tight text-ink">EdgeChat</span></header>
       {pairing ? <Suspense fallback={<p role="status">正在打开设备配对…</p>}><DevicePairing profileId={profileId} api={api} core={core} onReady={onReady} onBack={() => setPairing(false)} /></Suspense> : <>
-      <ToggleButtonGroup selectionMode="single" selectedKeys={[mode]} onSelectionChange={(keys) => { const value = [...keys][0]; if (value === "register" || value === "login") setMode(value); }} className="mb-8 grid grid-cols-2 rounded-lg bg-neutral-100 p-1" aria-label="账户操作">
+      <ToggleButtonGroup selectionMode="single" selectedKeys={[mode]} onSelectionChange={(keys) => { const value = [...keys][0]; if (value === "register" || value === "login") { setMode(value); setError(""); } }} className="mb-8 grid grid-cols-2 rounded-lg bg-neutral-100 p-1" aria-label="账户操作">
         {(["register", "login"] as const).map((value) => <ToggleButton key={value} id={value} className="h-9 rounded-md text-sm font-medium text-muted outline-none selected:bg-white selected:text-ink selected:shadow-sm focus-visible:ring-2 focus-visible:ring-brand">{value === "register" ? "注册" : "登录"}</ToggleButton>)}
       </ToggleButtonGroup>
       <div className="mb-7"><h1 className="text-2xl font-semibold tracking-tight text-ink">{mode === "register" ? "创建账户" : "欢迎回来"}</h1><p className="mt-2 text-sm/6 text-muted">消息和密钥只在你的设备上解密。</p></div>
@@ -105,7 +110,7 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
       {mode === "login" && deviceAvailable && <ActionButton isDisabled={busy} onPress={() => void continueHere()} className="mb-5 w-full">在这台设备继续</ActionButton>}
       <form className="grid gap-5" onSubmit={submit}>
         {mode === "register"
-          ? <><TextInput label="显示名称" value={displayName} onChange={setDisplayName} isRequired autoFocus inputProps={{ id: "display-name", name: "display_name", maxLength: 80, autoComplete: "nickname" }} />{registrationMode !== "open" && <TextInput label="邀请码" value={inviteCode} onChange={setInviteCode} isRequired inputProps={{ id: "invite-code", name: "invite_code", maxLength: 128, autoComplete: "off", spellCheck: false, placeholder: "ec_…" }} />}{registrationMode === "closed" && <p className="text-sm/5 text-muted">已有账户仍然可以登录。</p>}</>
+          ? <><TextInput label="显示名称" value={displayName} onChange={setDisplayName} isRequired autoFocus inputProps={{ id: "display-name", name: "display_name", maxLength: 80, autoComplete: "nickname" }} />{registrationMode !== "open" && <TextInput label="邀请链接或邀请码" value={inviteCode} onChange={value => { setInviteCode(value); setError(""); }} isRequired inputProps={{ id: "invite-code", name: "invite_code", autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, placeholder: "粘贴朋友发来的链接或邀请码" }} />}{registrationMode === "closed" && <p className="text-sm/5 text-muted">已有账户仍然可以登录。</p>}</>
           : <><TextInput label="账户标识" value={username} onChange={(value) => setUsername(normalizeAccountIdentifier(value))} isRequired autoFocus inputProps={{ id: "username", name: "username", placeholder: "@alice:example.com", autoComplete: "username" }} /><TextInput label="登录密码" value={password} onChange={setPassword} isRequired inputProps={{ id: "password", name: "password", type: "password", minLength: 10, autoComplete: "current-password" }} /></>}
         {error && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2.5 text-sm/5 text-red-700">{error}</div>}
         <ActionButton type="submit" isDisabled={busy || (mode === "register" ? registrationMode === "closed" || !displayName.trim() || (registrationMode === "invite" && !inviteCode.trim()) : !username || password.length < 10)}>{busy ? "请稍候…" : mode === "register" ? "创建账户" : "登录"}</ActionButton>

@@ -32,7 +32,10 @@ export function RegistrationInvite({ accessToken }: { accessToken: string }) {
           method: "POST", headers, body: JSON.stringify(payload), credentials: "omit", cache: "no-store", redirect: "error",
         });
         if (response.status === 404 && purpose === "enroll") throw new Error("请先在设置中添加账户通行密钥。");
-        if (response.status === 404) throw new Error("请先用管理员令牌授权一把登录通行密钥。");
+        if (response.status === 404) {
+          setRootMode(true);
+          throw new Error("请先用管理员令牌授权一把登录通行密钥。");
+        }
         if (!response.ok) throw new Error("授权失败，请检查凭证后重试。");
         return response.json();
       }
@@ -54,7 +57,7 @@ export function RegistrationInvite({ accessToken }: { accessToken: string }) {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const fields = new FormData(event.currentTarget);
+    const label = String(new FormData(event.currentTarget).get("label") ?? "").trim();
     const token = tokenInput.trim();
     if (!token) { setError("请输入管理员令牌。"); return; }
 
@@ -66,7 +69,7 @@ export function RegistrationInvite({ accessToken }: { accessToken: string }) {
       const response = await fetch("/api/v1/operator/invites", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ max_uses: 1, expires_at: Date.now() + 7 * 86_400_000, label: String(fields.get("label") ?? "").trim() }),
+        body: JSON.stringify({ max_uses: 1, expires_at: Date.now() + 7 * 86_400_000, ...(label && { label }) }),
         credentials: "omit",
         cache: "no-store",
         redirect: "error",
@@ -98,11 +101,10 @@ export function RegistrationInvite({ accessToken }: { accessToken: string }) {
         setNotice("");
         setTokenInput("");
         setError("");
-        setLink("");
-      }}>{open ? "收起" : "创建邀请"}</ActionButton>
+      }}>{open ? "收起" : link ? "查看邀请" : "创建邀请"}</ActionButton>
     </div>
     <div id="registration-invite-form" hidden={!open}>
-      {open && <form className="mt-3 grid gap-3 rounded-xl bg-neutral-50 p-3" autoComplete="off" onSubmit={supported && !rootMode ? (e) => { e.preventDefault(); void usePasskey("issue"); } : create}>
+      {open && !link && <form className="mt-3 grid gap-3 rounded-xl bg-neutral-50 p-3" autoComplete="off" onSubmit={supported && !rootMode ? (e) => { e.preventDefault(); void usePasskey("issue"); } : create}>
         {supported && <ActionButton variant="quiet" isDisabled={busy} onPress={() => { setRootMode(!rootMode); setTokenInput(""); setError(""); setNotice(""); }}>{rootMode ? "返回通行密钥验证" : "使用管理员令牌"}</ActionButton>}
         {(!supported || rootMode) && <>
         <TextInput label="管理员令牌" value={tokenInput} onChange={setTokenInput} isRequired autoFocus isDisabled={busy} inputProps={{ name: "operator-token", type: "password", autoComplete: "off" }} />
@@ -113,12 +115,23 @@ export function RegistrationInvite({ accessToken }: { accessToken: string }) {
         <p className="text-xs/5 text-muted">链接 7 天内有效，可注册一次。</p>
         <ActionButton type="submit" isDisabled={busy}>{busy ? "请稍候…" : supported && !rootMode ? "用通行密钥生成邀请" : "生成注册链接"}</ActionButton>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        {link && <div>
-          <p role="status" className="text-sm font-medium text-ink">邀请已生成</p>
-          <p className="select-all break-all text-xs/5 text-muted">{link}</p>
-          <CopyButton key={link} value={link} label="复制注册链接" />
-        </div>}
       </form>}
+      {open && link && <div className="mt-3 grid gap-2 rounded-xl bg-neutral-50 p-3">
+        <p role="status" className="text-sm font-medium text-ink">邀请已生成</p>
+        <p className="text-xs/5 text-muted">发给一位朋友即可注册，7 天内有效。</p>
+        <p className="select-all break-all text-xs/5 text-muted">{link}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {typeof navigator.share === "function" && <ActionButton onPress={async () => {
+            try { await navigator.share({ title: "EdgeChat 注册邀请", url: link }); }
+            catch (cause) {
+              if (!(cause instanceof DOMException && cause.name === "AbortError")) setError("无法打开系统分享，请复制注册链接。");
+            }
+          }}>分享邀请</ActionButton>}
+          <CopyButton key={link} value={link} label="复制注册链接" />
+        </div>
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <ActionButton variant="quiet" onPress={() => { setLink(""); setError(""); setNotice(""); }}>创建另一个邀请</ActionButton>
+      </div>}
     </div>
   </section>;
 }
