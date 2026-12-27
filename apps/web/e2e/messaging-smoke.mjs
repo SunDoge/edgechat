@@ -37,7 +37,17 @@ try {
   if (!alice.userId || !bob.userId) throw new Error("Registration did not expose account identifiers");
 
   await alice.page.getByRole("button", { name: "新建对话" }).click();
-  await alice.page.getByLabel("查找用户").fill(bob.userId);
+  await alice.page.getByLabel("查找用户").fill(bob.userId.slice(1).split(":")[0]);
+  await alice.page.getByText(bob.userId, { exact: true }).waitFor({ timeout: 15_000 });
+  await alice.page.getByRole("button", { name: "关闭", exact: true }).click();
+  await bob.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await bob.page.getByRole("button", { name: "设置", exact: true }).click();
+  await bob.page.getByRole("button", { name: "复制联系人链接" }).click();
+  await bob.page.getByText("已复制", { exact: true }).waitFor();
+  const contact = await bob.page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(new URL(contact).origin, new URL(baseUrl).origin);
+  await bob.page.getByRole("button", { name: "关闭设置" }).click();
+  await alice.page.goto(contact);
   await alice.page.getByText(bob.userId, { exact: true }).waitFor({ timeout: 15_000 });
   await alice.page.getByRole("button", { name: /添加$/ }).click();
   await alice.page.getByRole("button", { name: "开始聊天" }).click();
@@ -85,6 +95,7 @@ try {
     const openingRoom = bob.page.getByRole("region", { name: "当前对话" });
     await openingRoom.getByRole("heading", { name: alice.displayName }).waitFor({ timeout: 30_000 });
     await openingRoom.getByText("正在恢复加密状态…", { exact: true }).waitFor();
+    await openingRoom.getByText(text, { exact: true }).waitFor({ timeout: 5000 });
   } finally {
     releaseMls();
   }

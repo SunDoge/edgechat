@@ -1,11 +1,13 @@
+import { parseContactHash } from "./contact-link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatSidebar, titleForRoom } from "./ChatSidebar";
 import { WebCryptoMessagingCore } from "@edgechat/messaging-core";
-import type { BrowserMessagingRuntime, RuntimeSnapshot } from "@edgechat/client-runtime";
+import type { BrowserMessagingRuntime } from "@edgechat/client-runtime";
 import { applyPwaUpdate, dismissPwaUpdate, subscribePwaUpdates, type PwaUpdateState } from "@edgechat/client-runtime/pwa-lifecycle";
 import { disablePush, reconcilePush, setActivePushProfile, type PushStatus } from "@edgechat/client-runtime/push-subscription";
 import type { LocalMessage, SearchResult } from "@edgechat/db";
-import { MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, type RoomId } from "@edgechat/protocol";
+import { subscribeRuntime } from "./runtime-events";
+import type { RoomId } from "@edgechat/protocol";
 import { ApiClient } from "@edgechat/sync";
 import { useStore } from "zustand";
 import { bindLocalProfile, leaveLocalProfile, type LocalProfile } from "@edgechat/client-storage/local-profiles";
@@ -41,35 +43,54 @@ export function App({ profile, initialToken }: Props) {
   const runtimeRef = useRef<BrowserMessagingRuntime | null>(null);
   const [selectedId, setSelectedId] = useState<RoomId | null>(null);
   const selectedRef = useRef<RoomId | null>(null);
+  const navigationVersion = useRef(0);
   const skipNextRoomRead = useRef<RoomId | null>(null);
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const messageReadVersion = useRef(0);
-  const [newConversation, setNewConversation] = useState(false);
+  const [contact, setContact] = useState<string | null>(() => parseContactHash(location.hash));
   const [searchRoomId, setSearchRoomId] = useState<RoomId | "all" | null>(null);
   const [jumpMessageId, setJumpMessageId] = useState<string | null>(null);
   const [notificationTarget, setNotificationTarget] = useState(() => parseNotificationTarget(location.hash));
+  const [preview, setPreview] = useState<{ roomId: RoomId; seq: number; text: string } | null>(null);
   const [pwaUpdate, setPwaUpdate] = useState<PwaUpdateState>("idle");
   const [pairingCode, setPairingCode] = useState(() => parseDevicePairingHash(location.hash));
   const [settingsOpen, setSettingsOpen] = useState(Boolean(pairingCode));
 
   useEffect(() => {
-    function openPairingLink() {
+    function openAccountLink() {
+      const address = parseContactHash(location.hash);
+      if (address) {
+        history.replaceState(history.state, "", location.pathname + location.search);
+        setSettingsOpen(false);
+        setSearchRoomId(null);
+        setContact(address);
+        return;
+      }
       const code = parseDevicePairingHash(location.hash);
       if (!code) return;
       history.replaceState(history.state, "", location.pathname + location.search);
       setPairingCode(code);
       setSettingsOpen(true);
     }
-    openPairingLink();
-    window.addEventListener("hashchange", openPairingLink);
-    return () => window.removeEventListener("hashchange", openPairingLink);
+    openAccountLink();
+    window.addEventListener("hashchange", openAccountLink);
+    return () => window.removeEventListener("hashchange", openAccountLink);
   }, []);
   const [pushStatus, setPushStatus] = useState<PushStatus>("off");
   const [pushBusy, setPushBusy] = useState(false);
   const completeJump = useCallback(() => setJumpMessageId(null), []);
 
   selectedRef.current = selectedId;
+
+  function selectRoom(roomId: RoomId | null) {
+    navigationVersion.current++;
+    skipNextRoomRead.current = null;
+    setJumpMessageId(null);
+    setNotificationTarget(null);
+    if (parseNotificationTarget(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
+    setSelectedId(roomId);
+  }
 
   useEffect(() => subscribePwaUpdates(setPwaUpdate), []);
 
@@ -100,6 +121,7 @@ export function App({ profile, initialToken }: Props) {
     if (!runtime || !notificationTarget) return;
     let active = true;
     const { roomId, seq } = notificationTarget;
+    navigationVersion.current++;
     function consume() {
       if (parseNotificationTarget(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
       setNotificationTarget(null);
@@ -177,67 +199,46 @@ export function App({ profile, initialToken }: Props) {
     }
   }, [actions]);
 
+  const unsubscribe = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    unsubscribe.current?.();
+    const current = runtimeRef.current;
+    runtimeRef.current = null;
+    if (current) void current.close();
+  }, []);
+
   const attachRuntime = useCallback((active: BrowserMessagingRuntime, token: string) => {
     runtimeRef.current = active; setRuntime(active);
-    const applySnapshot = () => {
-      const snapshot = active.snapshot();
-      actions.setSessionState({ session: snapshot.session, token });
-      actions.setRooms(snapshot.rooms);
-      actions.setConnection(snapshot.connection);
-    };
-    const roomsChanged = () => applySnapshot();
-    const messagesChanged = (received: Event) => {
-      const roomId = (received as CustomEvent<{ roomId?: RoomId }>).detail?.roomId;
+    unsubscribe.current?.();
+    unsubscribe.current = subscribeRuntime(active, token, actions, (roomId) => {
       if (selectedRef.current && (!roomId || roomId === selectedRef.current)) void readMessages(active, selectedRef.current);
-    };
-    const runtimeError = (received: Event) => {
-      const cause = (received as CustomEvent<unknown>).detail;
-      actions.setError(cause instanceof Error ? cause.message : "加密同步暂时中断");
-    };
-    let lastCheckpoint: { worker: ServiceWorker; cursor: number } | undefined;
-    const syncCheckpoint = (received: Event) => {
-      const worker = navigator.serviceWorker?.controller;
-      const { cursor } = (received as CustomEvent<{ cursor: number }>).detail;
-      if (!worker || (lastCheckpoint?.worker === worker && lastCheckpoint.cursor === cursor)) return;
-      worker.postMessage({ type: "EDGECHAT_SYNC_CHECKPOINT", profileId: active.profileId, cursor,
-        clientProtocol: PROTOCOL_VERSION, minServerProtocol: MIN_SUPPORTED_PROTOCOL_VERSION });
-      lastCheckpoint = { worker, cursor };
-    };
-    active.addEventListener("state", applySnapshot);
-    active.addEventListener("rooms", roomsChanged);
-    active.addEventListener("messages", messagesChanged);
-    active.addEventListener("runtime-error", runtimeError);
-    active.addEventListener("sync-checkpoint", syncCheckpoint);
-    applySnapshot();
-    return () => {
-      active.removeEventListener("state", applySnapshot);
-      active.removeEventListener("rooms", roomsChanged);
-      active.removeEventListener("messages", messagesChanged);
-      active.removeEventListener("runtime-error", runtimeError);
-      active.removeEventListener("sync-checkpoint", syncCheckpoint);
-    };
+    });
   }, [actions, readMessages]);
 
   useEffect(() => {
     if (!initialToken) { setCheckingSession(false); return; }
-    let cleanup: (() => void) | undefined; let active = true;
+    let active = true;
     void import("@edgechat/client-runtime").then(({ BrowserMessagingRuntime }) =>
-      BrowserMessagingRuntime.open({ profileId: profile.profile_id, accessToken: initialToken, api, onCachedSnapshot: (snapshot) => {
-        if (!active) return;
-        actions.setSessionState({ session: snapshot.session, token: initialToken });
-        actions.setRooms(snapshot.rooms);
-        actions.setConnection(snapshot.connection);
-      } })
+      BrowserMessagingRuntime.open({ profileId: profile.profile_id, accessToken: initialToken, api,
+        initialMessage: parseNotificationTarget(location.hash) ?? undefined,
+        onCachedMessage: (message) => { if (active) setPreview(message); },
+        onCachedSnapshot: (snapshot) => {
+          if (!active) return;
+          actions.setSessionState({ session: snapshot.session, token: initialToken });
+          actions.setRooms(snapshot.rooms);
+          actions.setConnection(snapshot.connection);
+        },
+      })
     ).then((next) => {
       if (!active) { void next.close(); return; }
-      cleanup = attachRuntime(next, initialToken);
+      attachRuntime(next, initialToken);
     }).catch(() => {
       if (!active) return;
       api.setToken(null);
       actions.setSessionState(null);
       actions.setRooms([]);
-    }).finally(() => { if (active) setCheckingSession(false); });
-    return () => { active = false; cleanup?.(); const current = runtimeRef.current; runtimeRef.current = null; if (current) void current.close(); };
+    }).finally(() => { if (active) { setCheckingSession(false); setPreview(null); } });
+    return () => { active = false; };
   }, [actions, api, attachRuntime, initialToken, profile.profile_id]);
 
   useEffect(() => {
@@ -284,18 +285,30 @@ export function App({ profile, initialToken }: Props) {
 
   async function openSavedMessages() {
     actions.setError("");
-    try { setSelectedId((await runtime?.ensureSavedRoom())?.room_id ?? null); }
+    const version = ++navigationVersion.current;
+    try {
+      const room = await runtime?.ensureSavedRoom();
+      if (version === navigationVersion.current && room) selectRoom(room.room_id);
+    }
     catch (cause) { actions.setError(cause instanceof Error ? cause.message : "无法打开已保存消息"); }
   }
 
   async function openSearchResult(result: SearchResult) {
     if (!runtime) return;
-    setSearchRoomId(null);
-    skipNextRoomRead.current = result.room_id;
-    setSelectedId(result.room_id);
-    setJumpMessageId(result.message_id);
-    const window = await runtime.messageWindow(result.room_id, Number(result.seq));
-    setMessages(window.messages);
+    const version = ++navigationVersion.current;
+    try {
+      const window = await runtime.messageWindow(result.room_id, Number(result.seq));
+      if (version !== navigationVersion.current || runtimeRef.current !== runtime) return;
+      selectRoom(result.room_id);
+      messageReadVersion.current++;
+      if (selectedRef.current !== result.room_id) skipNextRoomRead.current = result.room_id;
+      setSearchRoomId(null);
+      setLoadingMessages(false);
+      setMessages(window.messages);
+      setJumpMessageId(result.message_id);
+    } catch {
+      if (version === navigationVersion.current) actions.setError("无法打开搜索结果，请重试。");
+    }
   }
 
   async function resolveMessageRequest(decision: "accepted" | "rejected") {
@@ -336,13 +349,16 @@ export function App({ profile, initialToken }: Props) {
   const selected = rooms.find((room) => room.room_id === visibleRoomId) ?? null;
   return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[clamp(19rem,30vw,25rem)_minmax(0,1fr)]">
     <ChatSidebar key={sessionState.session.device_id} runtime={runtime} session={sessionState.session} connection={connection}
-      rooms={rooms} selectedId={selected?.room_id ?? null} error={error} loadingRooms={loadingRooms} onSelect={setSelectedId}
-      onCreate={() => setNewConversation(true)} onSettings={() => setSettingsOpen(true)} onSaved={() => void openSavedMessages()}
+      rooms={rooms} selectedId={selected?.room_id ?? null} error={error} loadingRooms={loadingRooms} onSelect={selectRoom}
+      onCreate={() => setContact("")} onSettings={() => setSettingsOpen(true)} onSaved={() => void openSavedMessages()}
       onSearch={() => setSearchRoomId("all")} />
 
-    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView key={JSON.stringify([sessionState.session.device_id, selected.room_id])} connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => setSelectedId(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header></section> : <section className="chat-paper hidden place-items-center md:grid"><h2 className="chat-date">选择一段对话，开始聊天</h2></section>}
-    {newConversation && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog runtime={runtime} onClose={() => setNewConversation(false)} onCreated={(roomId) => { setNewConversation(false); setSelectedId(roomId); }} /></Suspense>}
-    {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => setSearchRoomId(null)} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
+    {selected && runtime ? <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">正在打开对话…</p>}><ConversationView key={JSON.stringify([sessionState.session.device_id, selected.room_id])} connection={connection} runtime={runtime} room={selected} session={sessionState.session} messages={messages[0]?.room_id === selected.room_id ? messages : []} loading={loadingMessages || (notificationTarget?.roomId === selected.room_id && (connection === "starting" || connection === "online"))} jumpMessageId={jumpMessageId} onJumpComplete={completeJump} onSearch={() => setSearchRoomId(selected.room_id)} onResolveRequest={resolveMessageRequest} onBack={() => selectRoom(null)} onSend={send} onLoadOlder={loadOlder} /></Suspense> : selected ? <section aria-label="当前对话" className="min-w-0"><header className="border-b border-line bg-white px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]"><h1 className="truncate font-semibold text-ink">{titleForRoom(selected, sessionState.session.user_id)}</h1><p role="status" className="text-xs text-muted">正在恢复加密状态…</p></header>
+      {preview && preview.roomId === selected.room_id && preview.seq === notificationTarget?.seq &&
+        <p className="m-4 max-h-[50dvh] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl bg-white p-3 text-ink">{preview.text}</p>}
+    </section> : <section className="chat-paper hidden place-items-center md:grid"><h2 className="chat-date">选择一段对话，开始聊天</h2></section>}
+    {contact !== null && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog key={contact} initialQuery={contact} runtime={runtime} onClose={() => setContact(null)} onCreated={(roomId) => { setContact(null); selectRoom(roomId); }} /></Suspense>}
+    {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => { navigationVersion.current++; setSearchRoomId(null); }} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
     {settingsOpen && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog accessToken={sessionState.token} runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
     {pwaUpdate !== "idle" && <aside className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl" aria-live="polite"><p className="min-w-0 flex-1">{pwaUpdate === "applying" ? "正在应用更新…" : "新版本已准备好"}</p>{pwaUpdate === "ready" && <><ActionButton variant="quiet" onPress={dismissPwaUpdate} className="h-9 text-white hover:bg-white/10">稍后</ActionButton><ActionButton variant="quiet" onPress={() => applyPwaUpdate()} className="bg-white font-semibold">更新</ActionButton></>}</aside>}
   </main>;

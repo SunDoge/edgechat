@@ -1,3 +1,4 @@
+import { contactLink } from "./contact-link";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { IconBell, IconDeviceLaptop, IconRefresh, IconX } from "@tabler/icons-react";
@@ -90,6 +91,10 @@ export function SettingsDialog({ accessToken, runtime, pairingCode, pushStatus, 
       <Dialog aria-label="设置" className="outline-none">
         <header className="sticky top-0 z-10 flex h-16 items-center justify-between border-b border-line bg-white px-5"><Heading slot="title" className="font-semibold text-ink">设置</Heading><ActionButton variant="icon" aria-label="关闭设置" onPress={onClose}><IconX className="size-5" /></ActionButton></header>
         <div className="grid gap-5 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-sm font-semibold text-ink">{runtime.session.display_name}</span>
+            <CopyButton value={contactLink(location.origin, publicAddress)} label="复制联系人链接" />
+          </div>
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">账户与设备 ID</summary>
             <div className="mt-2 space-y-2 rounded-lg bg-neutral-50 px-3 pt-2">

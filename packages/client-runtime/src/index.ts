@@ -1,5 +1,5 @@
-import { loadIdentity, saveIdentity } from "@edgechat/client-storage/vault";
-import { LocalDatabase, type LocalMessage, type LocalMessageWindow, type SearchResult } from "@edgechat/db";
+import { saveIdentity } from "@edgechat/client-storage/vault";
+import { type LocalDatabase, type LocalMessage, type LocalMessageWindow, type SearchResult } from "@edgechat/db";
 import { MAX_MESSAGE_TEXT_LENGTH, assertMessageEnvelope, createMessagePayload, embeddedImagePreviewByteLength, messageText, normalizeMessagePayload, prepareImageMetadata, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
 import { decodeBase64Url, encodeBase64Url, openArchiveSegmentKey, sealArchiveSegmentKey, OpenMlsMessagingCore, WebCryptoMessagingCore, type DeviceIdentity } from "@edgechat/messaging-core";
 import {
@@ -24,7 +24,7 @@ import {
   type UserId,
 } from "@edgechat/protocol";
 import {
-  ApiClient,
+  type ApiClient,
   ApiError,
   ArchiveCoordinator,
   ArchiveSegmentBuilder,
@@ -44,24 +44,12 @@ import { ArchiveSegmentCiphertextCache } from "./archive-segment-cache";
 import { AttachmentCiphertextCache } from "./attachment-cache";
 import { sealAccountCredential } from "@edgechat/messaging-core";
 
+import { openDeviceState, type BrowserRuntimeOptions, type RuntimeConnection, type RuntimeSnapshot } from "./device-startup";
+export type { BrowserRuntimeOptions, RuntimeConnection, RuntimeSnapshot } from "./device-startup";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const ROOM_DISCOVERY_INTERVAL_MS = 5_000;
-
-export type RuntimeConnection = "starting" | "online" | "offline" | "unavailable" | "session-expired" | "stopped";
-export type RuntimeSnapshot = {
-  connection: RuntimeConnection;
-  session: SessionIdentity;
-  rooms: ServerRoom[];
-};
-
-export type BrowserRuntimeOptions = {
-  profileId: string;
-  accessToken: string;
-  api?: ApiClient;
-  database?: LocalDatabase;
-  onCachedSnapshot?(snapshot: RuntimeSnapshot): void;
-};
 
 function serverName(session: SessionIdentity): string {
   const value = session.server_name ?? session.user_id.slice(session.user_id.lastIndexOf(":") + 1);
@@ -121,61 +109,22 @@ export class BrowserMessagingRuntime extends EventTarget {
   };
   private closed = false;
 
-  private constructor(options: BrowserRuntimeOptions, session: SessionIdentity, identity: DeviceIdentity, mls: OpenMlsMessagingCore) {
+  private constructor(profileId: string, state: Awaited<ReturnType<typeof openDeviceState>>) {
     super();
-    this.profileId = options.profileId;
-    this.api = options.api ?? new ApiClient("", options.accessToken);
-    this.api.setToken(options.accessToken);
-    this.db = options.database ?? new LocalDatabase(options.profileId);
-    this.session = session;
-    this.identity = identity;
-    this.mls = mls;
-    this.archiveCache = new ArchiveSegmentCiphertextCache(options.profileId);
-    this.attachmentCache = new AttachmentCiphertextCache(options.profileId);
+    this.profileId = profileId;
+    this.api = state.api;
+    this.db = state.db;
+    this.session = state.session;
+    this.identity = state.identity;
+    this.mls = state.mls;
+    this.archiveCache = new ArchiveSegmentCiphertextCache(profileId);
+    this.attachmentCache = new AttachmentCiphertextCache(profileId);
   }
 
   static async open(options: BrowserRuntimeOptions): Promise<BrowserMessagingRuntime> {
-    const api = options.api ?? new ApiClient("", options.accessToken);
-    api.setToken(options.accessToken);
-    const db = options.database ?? new LocalDatabase(options.profileId);
-    const identityTask = loadIdentity(options.profileId).then((identity) => {
-      if (!identity?.mlsState) throw new Error("Device MLS state is unavailable");
-      return { identity, state: identity.mlsState };
-    });
-    const [database, device] = await Promise.allSettled([
-      db.open().then(async () => {
-        const cached = await db.cachedSession<SessionIdentity>();
-        if (cached && options.onCachedSnapshot && cached.device_id === (await identityTask).identity.deviceId) {
-          const rooms = await db.cachedRooms<ServerRoom>();
-          options.onCachedSnapshot({ session: cached, rooms, connection: navigator.onLine ? "starting" : "offline" });
-          return { cached, rooms };
-        }
-        return { cached };
-      }),
-      identityTask.then(async ({ identity, state }) => {
-        const mls = await OpenMlsMessagingCore.create(identity.deviceId, state);
-        return { identity, mls };
-      }),
-    ]);
-    if (database.status === "rejected" || device.status === "rejected") {
-      if (device.status === "fulfilled") device.value.mls.destroy();
-      await db.close().catch(() => undefined);
-      throw database.status === "rejected" ? database.reason : device.status === "rejected" ? device.reason : new Error("Device startup failed");
-    }
-    const { identity, mls } = device.value;
-    const { cached, rooms } = database.value;
-    let session: SessionIdentity;
-    try {
-      session = cached?.device_id === identity.deviceId ? cached : await api.me();
-      if (session.device_id !== identity.deviceId) throw new Error("Session belongs to another device");
-      if (session !== cached) await db.cacheSession(session);
-    } catch (cause) {
-      mls.destroy();
-      await db.close().catch(() => undefined);
-      throw cause;
-    }
-    const runtime = new BrowserMessagingRuntime({ ...options, api, database: db }, session, identity, mls);
-    try { await runtime.start(rooms); return runtime; }
+    const state = await openDeviceState(options);
+    const runtime = new BrowserMessagingRuntime(options.profileId, state);
+    try { await runtime.start(state.rooms); return runtime; }
     catch (cause) { await runtime.close(); throw cause; }
   }
 
