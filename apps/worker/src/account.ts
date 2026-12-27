@@ -27,7 +27,7 @@ export async function accountExport(env: Env, auth: AuthContext): Promise<Respon
   requireHuman(auth);
   const db = createDatabase(env.DB);
   const [user, devices, bots, blocks, usage] = await Promise.all([
-    db.selectFrom("users").select(["user_id", "localpart", "display_name", "bio", "avatar_id", "avatar_sha256", "avatar_bytes", "invitation_policy", "created_at", "deletion_requested_at", "deleted_at"])
+    db.selectFrom("users").select(["user_id", "localpart", "contact_handle", "display_name", "bio", "avatar_id", "avatar_sha256", "avatar_bytes", "invitation_policy", "created_at", "deletion_requested_at", "deleted_at"])
       .where("user_id", "=", auth.userId).executeTakeFirstOrThrow(),
     db.selectFrom("devices").select(["device_id", "display_name", "kind", "signing_key", "encryption_key", "created_at", "last_seen_at", "revoked_at"])
       .where("user_id", "=", auth.userId).orderBy("created_at").execute(),
@@ -470,7 +470,7 @@ async function finalizeDeletion(env: Env, deletionId: string, userId: string): P
       WHERE u.deleted_at IS NULL
     `).bind(now),
     env.DB.prepare(`
-      UPDATE users SET display_name = 'Deleted user', bio = '', avatar_id = NULL, avatar_object_key = NULL, avatar_sha256 = NULL, avatar_bytes = 0,
+      UPDATE users SET contact_handle = NULL, display_name = 'Deleted user', bio = '', avatar_id = NULL, avatar_object_key = NULL, avatar_sha256 = NULL, avatar_bytes = 0,
         password_hash = ?1, password_salt = ?1, invitation_policy = 'nobody',
         deleted_at = ?2, deletion_requested_at = COALESCE(deletion_requested_at, ?2)
       WHERE user_id = ?3

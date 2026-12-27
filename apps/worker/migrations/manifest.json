@@ -236,6 +236,10 @@
     {
       "file": "0059_invite_passkey_grants.sql",
       "sha256": "c06377a3869df42dbb3394ece6d1e753d6f66d298a07ec6bf3cc216b865987d6"
+    },
+    {
+      "file": "0060_contact_handles.sql",
+      "sha256": "1a54d3117935917776b4cceecadb18e5366cc456aee0723a02e7b1a1821c7615"
     }
   ]
 }

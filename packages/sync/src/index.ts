@@ -1,5 +1,5 @@
 import type { LocalDatabase } from "@edgechat/db";
-import { assertCompatibleServerProtocol, decodeTransportRecord, encodeTransportRecord, isMlsMembershipCommitEventType, isRoomEventEnvelope, MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, type ClientEvent, type ClientSocketFrame, type DeviceSessionChallenge, type DraftEnvelope, type DraftEnvelopeRecord, type PresenceSnapshotSocketFrame, type PresenceSocketFrame, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type SocketFrame, type SyncResponse, type UserId, type UserProfile } from "@edgechat/protocol";
+import { assertCompatibleServerProtocol, decodeTransportRecord, encodeTransportRecord, isMlsMembershipCommitEventType, isRoomEventEnvelope, MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, type ContactHandle, type ClientEvent, type ClientSocketFrame, type DeviceSessionChallenge, type DraftEnvelope, type DraftEnvelopeRecord, type PresenceSnapshotSocketFrame, type PresenceSocketFrame, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type SocketFrame, type SyncResponse, type UserId, type UserProfile } from "@edgechat/protocol";
 import { decodeSegmentChunk, decodeSegmentHeader, decodeSegmentIndex, rangesForSequences, SEGMENT_HEADER_BYTES } from "./archive";
 
 export class ApiError extends Error {
@@ -271,6 +271,12 @@ export class ApiClient {
   claimDeviceLink(linkId: string, secret: string, accessToken: string, deviceCredential: string, signature: string) { return this.sessionRequest<SessionIdentity>(`/api/v1/device-links/${encodeURIComponent(linkId)}/claim`, { method: "POST", headers: { "x-device-link-secret": secret }, body: JSON.stringify({ access_token: accessToken, device_credential: deviceCredential, signature }) }); }
   checkBackupRestore(payload: Record<string, unknown>) { return this.request<{ valid: true }>("/api/v1/backup-restores/check", { method: "POST", body: JSON.stringify(payload) }); }
   me() { return this.sessionRequest<SessionIdentity>("/api/v1/me"); }
+  contactHandle() { return this.request<ContactHandle>("/api/v1/me/handle"); }
+  setContactHandle(handle: string | null, previous: string | null) {
+    return this.request<ContactHandle>("/api/v1/me/handle", {
+      method: "PUT", body: JSON.stringify({ handle, previous }),
+    });
+  }
   profile(userId?: string) { return this.request<{ profile: UserProfile }>(userId ? `/api/v1/users/${encodeURIComponent(userId)}/profile` : "/api/v1/profile"); }
   updateProfile(displayName: string, bio: string) { return this.request<{ profile: UserProfile }>("/api/v1/profile", { method: "PUT", body: JSON.stringify({ display_name: displayName, bio }) }); }
   async updateProfileAvatar(blob: Blob) {

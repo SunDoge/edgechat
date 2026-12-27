@@ -696,6 +696,7 @@ export interface Users {
   avatar_repair_generation: Generated<number>;
   avatar_sha256: string | null;
   bio: Generated<string>;
+  contact_handle: string | null;
   created_at: number;
   deleted_at: number | null;
   deletion_requested_at: number | null;

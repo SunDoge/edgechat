@@ -5,7 +5,8 @@ import { listDevices } from "./devices";
 import { sessionCapabilities } from "./protocol";
 import { requireOperator, createRegistrationInvite } from "./operator";
 import { createDatabase } from "./database";
-import { resolveAddress, localAddress } from "./identity-domain";
+import { contactHandle, findContact } from "./contacts";
+import { resolveAddress } from "./identity-domain";
 import { isNamespacedRoomId, type UserId } from "@edgechat/protocol";
 import { accountRemovalTasks, accountExport, accountExportRooms, accountExportEvents, accountExportObjects, accountExportDrafts } from "./account";
 import { requireUser } from "./access";
@@ -18,6 +19,10 @@ import { listBots, createBot, revokeBot } from "./capabilities";
 import type { AuthenticatedRequest } from "./router";
 
 export async function accountRoutes({ request, env, auth, path, url }: AuthenticatedRequest): Promise<Response | undefined> {
+  if (path === "/api/v1/me/handle" && (request.method === "GET" || request.method === "PUT")) {
+    requireUser(auth);
+    return contactHandle(request, env, auth);
+  }
   const inviteKey = path.match(/^\/api\/v1\/invite-passkey\/(enroll|issue)(\/options)?$/);
   if (inviteKey && request.method === "POST") {
     requireUser(auth);
@@ -71,26 +76,6 @@ export async function accountRoutes({ request, env, auth, path, url }: Authentic
   }
   if (path === "/api/v1/users" && request.method === "GET") {
     requireUser(auth);
-    const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
-    const userId = localAddress(query, env) ? await resolveAddress(query, env) : null;
-    if (!userId || userId === auth.userId) return json({ users: [] });
-    const db = createDatabase(env.DB);
-    const user = await db.selectFrom("users as candidate")
-      .leftJoin("user_blocks as blocked_by_me", (join) => join
-        .onRef("blocked_by_me.blocked_user_id", "=", "candidate.user_id")
-        .on("blocked_by_me.blocker_user_id", "=", auth.userId))
-      .leftJoin("user_blocks as blocked_me", (join) => join
-        .onRef("blocked_me.blocker_user_id", "=", "candidate.user_id")
-        .on("blocked_me.blocked_user_id", "=", auth.userId))
-      .select(["candidate.user_id as user_id", "candidate.display_name as display_name", "candidate.avatar_id as avatar_id"])
-      .where("candidate.user_id", "=", userId)
-      .where("candidate.deletion_requested_at", "is", null)
-      .where("candidate.deleted_at", "is", null)
-      .where("blocked_by_me.blocker_user_id", "is", null)
-      .where("blocked_me.blocker_user_id", "is", null)
-      .executeTakeFirst();
-    if (!user) return json({ users: [] });
-    const { avatar_id, ...profile } = user;
-    return json({ users: [{ ...profile, avatar_url: avatarUrl(avatar_id) }] });
+    return findContact(url, env, auth);
   }
 }

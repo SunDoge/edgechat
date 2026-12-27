@@ -36,8 +36,15 @@ try {
   const bob = await register(`Bob-${Date.now()}`);
   if (!alice.userId || !bob.userId) throw new Error("Registration did not expose account identifiers");
 
+  const handle = "bob_" + Date.now();
+  await bob.page.getByRole("button", { name: "设置", exact: true }).click();
+  await bob.page.getByRole("button", { name: "设置用户名" }).click();
+  await bob.page.getByLabel("用户名", { exact: true }).fill(handle);
+  await bob.page.getByRole("button", { name: "保存用户名" }).click();
+  await bob.page.getByRole("heading", { name: "@" + handle }).waitFor();
+  await bob.page.getByRole("button", { name: "关闭设置" }).click();
   await alice.page.getByRole("button", { name: "新建对话" }).click();
-  await alice.page.getByLabel("查找用户").fill(bob.userId.slice(1).split(":")[0]);
+  await alice.page.getByLabel("查找用户").fill("@" + handle);
   await alice.page.getByText(bob.userId, { exact: true }).waitFor({ timeout: 15_000 });
   await alice.page.getByRole("button", { name: "关闭", exact: true }).click();
   await bob.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);

@@ -1,3 +1,4 @@
+import { ContactHandleSettings } from "./ContactHandleSettings";
 import { contactLink } from "./contact-link";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
@@ -95,6 +96,7 @@ export function SettingsDialog({ accessToken, runtime, pairingCode, pushStatus, 
             <span className="min-w-0 truncate text-sm font-semibold text-ink">{runtime.session.display_name}</span>
             <CopyButton value={contactLink(location.origin, publicAddress)} label="复制联系人链接" />
           </div>
+          <ContactHandleSettings api={runtime.api} />
           <details>
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">账户与设备 ID</summary>
             <div className="mt-2 space-y-2 rounded-lg bg-neutral-50 px-3 pt-2">
