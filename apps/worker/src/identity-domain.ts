@@ -26,3 +26,9 @@ export async function resolveAddresses(ids: string[], env: Env): Promise<UserId[
 export async function resolveAddress(id: string, env: Env): Promise<UserId> {
   return (await resolveAddresses([id], env))[0];
 }
+
+export function assertLocalId(id: string, prefix: "@" | "!" | "$", env: Env): void {
+  if (!id.startsWith(prefix) || !localDomain(id.slice(id.lastIndexOf(":") + 1), env)) {
+    throw new HttpError(400, "Remote identifiers are disabled in Phase 1", "federation_disabled");
+  }
+}

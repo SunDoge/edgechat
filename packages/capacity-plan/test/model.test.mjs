@@ -33,7 +33,7 @@ test("rejects planning windows that would consume unbounded local memory", () =>
 });
 
 test("model constants stay pinned to Worker and archive implementation policy", () => {
-  const worker = readFileSync(new URL("../../../apps/worker/src/index.ts", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../../../apps/worker/src/limits.ts", import.meta.url), "utf8");
   const archive = readFileSync(new URL("../../sync/src/archive.ts", import.meta.url), "utf8");
   assert.match(worker, /COMPACTION_MAX_EVENTS = 500/);
   assert.match(worker, /COMPACTION_RECENT_TAIL = 32/);
