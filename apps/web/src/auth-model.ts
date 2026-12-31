@@ -62,6 +62,7 @@ export async function authenticate(input: {
   profileId: string;
   displayName: string;
   inviteCode?: string;
+  chatInvite?: import("@edgechat/protocol").ChatInviteRef;
   username: string;
   password: string;
   api: ApiClient;
@@ -78,6 +79,7 @@ export async function authenticate(input: {
     await saveIdentity(input.profileId, stored);
     result = await input.api.registerOpaque({
       display_name: input.displayName.trim(),
+      chat_invite: input.chatInvite,
       ...(input.inviteCode?.trim() ? { invite_code: input.inviteCode.trim() } : {}),
       account_credential: accountCredential,
       device,

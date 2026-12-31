@@ -1,3 +1,4 @@
+import { createDatabase } from "./database";
 import { type Env } from "./env";
 import { purgeUncommittedAttachments, processPendingAttachmentDeletions } from "./attachment-cleanup";
 import { processPendingR2Writes } from "./storage-ledger";
@@ -29,6 +30,7 @@ export type ScheduledTaskResult = {
 
 export async function runScheduledTasks(env: Env, _invocation: ScheduledTaskInvocation): Promise<ScheduledTaskResult> {
   await Promise.all([
+    createDatabase(env.DB).deleteFrom("chat_invites").where("expires_at", "<", Date.now() - 86_400_000).execute(),
     purgeUncommittedAttachments(env).then((count) => {
       if (count) console.log(JSON.stringify({ message: "purged uncommitted attachments", count }));
     }),

@@ -606,3 +606,11 @@ export function deviceSessionProofBytes(challenge: DeviceSessionChallenge): Uint
   };
   return new TextEncoder().encode(JSON.stringify(ordered)) as Uint8Array<ArrayBuffer>;
 }
+
+export type ChatInviteRef = { invite_id: string; token: string };
+export type ChatInviteInfo = { invite_id: string; allow_registration: boolean; expires_at: number; code_expires_at: number };
+export type ChatInvite = ChatInviteInfo & ChatInviteRef & { code: string };
+export type ChatInvitePreview = {
+  invite_id: string; creator_id: UserId; display_name: string; avatar_url: string | null;
+  allow_registration: boolean; claimed: boolean;
+};

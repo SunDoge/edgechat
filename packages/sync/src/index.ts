@@ -1,3 +1,4 @@
+import type { ChatInvite, ChatInviteInfo, ChatInvitePreview, ChatInviteRef } from "@edgechat/protocol";
 import type { LocalDatabase } from "@edgechat/db";
 import { assertCompatibleServerProtocol, decodeTransportRecord, encodeTransportRecord, isMlsMembershipCommitEventType, isRoomEventEnvelope, MIN_SUPPORTED_PROTOCOL_VERSION, PROTOCOL_VERSION, type ContactHandle, type ClientEvent, type ClientSocketFrame, type DeviceSessionChallenge, type DraftEnvelope, type DraftEnvelopeRecord, type PresenceSnapshotSocketFrame, type PresenceSocketFrame, type RoomEvent, type RoomId, type RoomSummary, type ServerProtocolCapabilities, type SocketFrame, type SyncResponse, type UserId, type UserProfile } from "@edgechat/protocol";
 import { decodeSegmentChunk, decodeSegmentHeader, decodeSegmentIndex, rangesForSequences, SEGMENT_HEADER_BYTES } from "./archive";
@@ -176,6 +177,25 @@ export class ApiClient {
   getToken(): string | null { return this.token; }
   openRealtime(url: URL): RealtimeSocket { return this.networkRoute.openRealtime(url); }
 
+  chatInviteOptions() {
+    return this.request<Record<string, unknown>>("/api/v1/chat-invites/options", { method: "POST" });
+  }
+  createChatInvite(response?: object) {
+    return this.request<ChatInvite>(response ? "/api/v1/chat-invites/register" : "/api/v1/chat-invites",
+      { method: "POST", body: JSON.stringify({ response }) });
+  }
+  chatInvites() { return this.request<{ invites: ChatInviteInfo[] }>("/api/v1/chat-invites"); }
+  revokeChatInvite(id: string) {
+    return this.request<{ revoked: boolean }>(`/api/v1/chat-invites/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  previewChatInvite(token: string) {
+    return this.request<ChatInvitePreview>("/api/v1/chat-invites/preview", { method: "POST", body: JSON.stringify({ token }) });
+  }
+  redeemChatInvite(ref: ChatInviteRef) {
+    return this.request<{ invite_id: string; creator_id: UserId; room_id: RoomId | null }>("/api/v1/chat-invites/redeem",
+      { method: "POST", body: JSON.stringify(ref) });
+  }
+
   registrationConfig() { return this.request<{ mode: "open" | "invite" | "closed" }>("/api/v1/registration"); }
 
   register(payload: Record<string, unknown>) { return this.sessionRequest<SessionIdentity & { access_token: string }>("/api/v1/register", { method: "POST", body: JSON.stringify(payload) }); }
@@ -318,7 +338,7 @@ export class ApiClient {
   createRoom(payload: Record<string, unknown>) { return this.request<{ room_id: RoomId; created: boolean }>("/api/v1/rooms", { method: "POST", body: JSON.stringify(payload) }); }
   mlsKeyPackageStatus() { return this.request<MlsKeyPackageStatus>("/api/v1/mls/key-packages"); }
   uploadMlsKeyPackages(packages: string[]) { return this.request<MlsKeyPackageStatus & { uploaded: number }>("/api/v1/mls/key-packages", { method: "POST", body: JSON.stringify({ mls_key_packages: packages }) }); }
-  claimMlsKeyPackages(userIds: string[], roomId: RoomId) { return this.request<{ key_packages: ClaimedMlsKeyPackage[] }>("/api/v1/mls/key-packages/claim", { method: "POST", body: JSON.stringify({ user_ids: userIds, room_id: roomId }) }); }
+  claimMlsKeyPackages(userIds: string[], roomId: RoomId, chat_invite_id?: string) { return this.request<{ key_packages: ClaimedMlsKeyPackage[] }>("/api/v1/mls/key-packages/claim", { method: "POST", body: JSON.stringify({ user_ids: userIds, room_id: roomId, chat_invite_id }) }); }
   addMember(roomId: RoomId, payload: Record<string, unknown>) { return this.request<{ room_id: RoomId; user_id: string; epoch: number; event: RoomEvent }>(`/api/v1/rooms/${encodeURIComponent(roomId)}/members`, { method: "POST", body: JSON.stringify(payload) }); }
   removeMember(roomId: RoomId, userId: string, payload: Record<string, unknown>) { return this.request<{ room_id: RoomId; user_id: string; epoch: number; event: RoomEvent }>(`/api/v1/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE", body: JSON.stringify(payload) }); }
   requestRoomLeave(roomId: RoomId) { return this.request<{ request_id: string; room_id: RoomId; status: "pending" }>(`/api/v1/rooms/${encodeURIComponent(roomId)}/leave`, { method: "POST" }); }

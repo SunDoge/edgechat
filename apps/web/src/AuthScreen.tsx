@@ -1,3 +1,4 @@
+import { pastedChatToken } from "./chat-link";
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { IconShieldLock } from "@tabler/icons-react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
@@ -15,10 +16,12 @@ type Props = {
   api: ApiClient;
   core: WebCryptoMessagingCore;
   onReady: (result: AuthResult) => Promise<void>;
+  onChatInvite?: (token: string) => void;
+  loginFirst?: boolean;
   onSwitchAccount?: () => Promise<void>;
 };
 
-export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: Props) {
+export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount, onChatInvite, loginFirst }: Props) {
   const [profiles, setProfiles] = useState<LocalProfile[]>([]);
   useEffect(() => { void listLocalProfiles().then(items => setProfiles(items.filter(item => item.user_id))).catch(() => {}); }, []);
   async function passkeyLogin(profile: LocalProfile) {
@@ -38,7 +41,7 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
     finally { setBusy(false); }
   }
   const [pairing, setPairing] = useState(false);
-  const [mode, setMode] = useState<AuthMode>("register");
+  const [mode, setMode] = useState<AuthMode>(loginFirst ? "login" : "register");
   const [displayName, setDisplayName] = useState("");
   const [inviteCode, setInviteCode] = useState(() => parseRegistrationInviteHash(location.hash) ?? "");
   const [username, setUsername] = useState("");
@@ -110,11 +113,14 @@ export function AuthScreen({ profileId, api, core, onReady, onSwitchAccount }: P
       {mode === "login" && deviceAvailable && <ActionButton isDisabled={busy} onPress={() => void continueHere()} className="mb-5 w-full">在这台设备继续</ActionButton>}
       <form className="grid gap-5" onSubmit={submit}>
         {mode === "register"
-          ? <><TextInput label="显示名称" value={displayName} onChange={setDisplayName} isRequired autoFocus inputProps={{ id: "display-name", name: "display_name", maxLength: 80, autoComplete: "nickname" }} />{registrationMode !== "open" && <TextInput label="邀请链接或邀请码" value={inviteCode} onChange={value => { setInviteCode(value); setError(""); }} isRequired inputProps={{ id: "invite-code", name: "invite_code", autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, placeholder: "粘贴朋友发来的链接或邀请码" }} />}{registrationMode === "closed" && <p className="text-sm/5 text-muted">已有账户仍然可以登录。</p>}</>
+          ? <><TextInput label="显示名称" value={displayName} onChange={setDisplayName} isRequired autoFocus inputProps={{ id: "display-name", name: "display_name", maxLength: 80, autoComplete: "nickname" }} />{registrationMode !== "open" && <TextInput label="邀请链接或邀请码" value={inviteCode} onChange={value => { const token = pastedChatToken(value, location.origin);
+            if (token && onChatInvite) { onChatInvite(token); return; }
+            setInviteCode(value); setError(""); }} isRequired inputProps={{ id: "invite-code", name: "invite_code", autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, placeholder: "粘贴朋友发来的链接或邀请码" }} />}{registrationMode === "closed" && <p className="text-sm/5 text-muted">已有账户仍然可以登录。</p>}</>
           : <><TextInput label="账户标识" value={username} onChange={(value) => setUsername(normalizeAccountIdentifier(value))} isRequired autoFocus inputProps={{ id: "username", name: "username", placeholder: "@alice:example.com", autoComplete: "username" }} /><TextInput label="登录密码" value={password} onChange={setPassword} isRequired inputProps={{ id: "password", name: "password", type: "password", minLength: 10, autoComplete: "current-password" }} /></>}
         {error && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2.5 text-sm/5 text-red-700">{error}</div>}
         <ActionButton type="submit" isDisabled={busy || (mode === "register" ? registrationMode === "closed" || !displayName.trim() || (registrationMode === "invite" && !inviteCode.trim()) : !username || password.length < 10)}>{busy ? "请稍候…" : mode === "register" ? "创建账户" : "登录"}</ActionButton>
       </form>
+      {onChatInvite && <ActionButton variant="quiet" className="mt-3 w-full bg-brand-soft" isDisabled={busy} onPress={() => onChatInvite("")}>输入对接码</ActionButton>}
       <ActionButton variant="quiet" className="mt-3 w-full" isDisabled={busy} onPress={() => setPairing(true)}>添加这台设备到已有账户</ActionButton>
       </>}
       {onSwitchAccount && <ActionButton variant="quiet" className="mt-3 w-full" isDisabled={busy} onPress={() => {

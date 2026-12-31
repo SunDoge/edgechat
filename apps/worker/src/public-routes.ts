@@ -1,3 +1,4 @@
+import { previewChatInvite } from "./chat-invites";
 import { type Env } from "./env";
 import { publicProfileAvatar } from "./profiles";
 import { register, registerOpaqueAccount, login, issueDeviceSessionChallenge, claimDeviceSession, issuePasskeyAuthenticationOptions, loginWithPasskey } from "./sessions";
@@ -13,6 +14,7 @@ import { history } from "./history";
 
 export async function publicRoutes(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response | undefined> {
   const path = url.pathname;
+  if (path === "/api/v1/chat-invites/preview" && request.method === "POST") return previewChatInvite(request, env);
   const publicAvatar = path.match(/^\/avatars\/([A-Za-z0-9_-]{24})\.webp$/);
   if (publicAvatar && request.method === "GET") return publicProfileAvatar(env, publicAvatar[1]);
   if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);

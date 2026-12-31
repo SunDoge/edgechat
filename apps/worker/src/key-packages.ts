@@ -1,3 +1,4 @@
+import { authorizedChatInvite } from "./chat-invites";
 import { HttpError, sha256, randomId, readJson, stringField, json } from "./http";
 import { createDatabase } from "./database";
 import { type Env, type AuthContext } from "./env";
@@ -52,7 +53,8 @@ export async function claimMlsKeyPackages(request: Request, env: Env, auth: Auth
     ? [...(await db.selectFrom("room_members").select("user_id").where("room_id", "=", claimContext).where("removed_at", "is", null).execute()).map((member) => member.user_id), ...userIds]
     : userIds;
   await assertNoBlockedPair(env, policyParticipants);
-  const deniedInvitee = (await Promise.all(userIds.filter((userId) => userId !== auth.userId)
+  const chatInvite = await authorizedChatInvite(env, auth, body.chat_invite_id, userIds, !existingRoom);
+  const deniedInvitee = !chatInvite && (await Promise.all(userIds.filter((userId) => userId !== auth.userId)
     .map(async (userId) => ({ userId, allowed: await invitationAllowed(env, auth.userId, userId) })))).find((entry) => !entry.allowed);
   if (deniedInvitee) throw new HttpError(403, "A user does not accept invitations from this account", "invitation_not_allowed");
   const unknownInvitees = auth.actor === "user" ? (await Promise.all(userIds.filter((userId) => userId !== auth.userId)

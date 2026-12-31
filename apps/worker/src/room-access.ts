@@ -209,3 +209,13 @@ export async function cleanupMessageRequestRateWindows(env: Env): Promise<number
   ]);
   return Number((windows.numAffectedRows ?? 0n) + (reservations.numAffectedRows ?? 0n));
 }
+
+export function requestResolution(db: ReturnType<typeof createDatabase>, roomId: string, participants: string[], status: "accepted" | "rejected", now: number) {
+  return [
+    db.updateTable("direct_message_requests").set({ status, resolved_at: now }).where("room_id", "=", roomId).where("status", "=", "pending"),
+    ...participants.map((userId) => db.insertInto("sync_log").values({
+      recipient_user_id: userId, kind: "room.event.available", room_id: roomId, seq: null,
+      event_id: `request:${roomId}:${status}`, payload: JSON.stringify({ type: "message_request.updated", room_id: roomId, status }), created_at: now,
+    })),
+  ];
+}

@@ -240,6 +240,10 @@
     {
       "file": "0060_contact_handles.sql",
       "sha256": "1a54d3117935917776b4cceecadb18e5366cc456aee0723a02e7b1a1821c7615"
+    },
+    {
+      "file": "0061_chat_invites.sql",
+      "sha256": "53473c6d89968275fe7a5d2712e70938db0eaf5be3fb9d4bc7deb6b41d732b77"
     }
   ]
 }

@@ -3953,3 +3953,84 @@ it("keeps contact handles separate from permanent IDs and rejects conflicting or
   const claims = await Promise.all([update(alice.access_token, "shared"), update(bob.access_token, "shared")]);
   expect(claims.map(response => response.status).sort()).toEqual([200, 409]);
 });
+
+describe("single-use chat invitations", () => {
+  const call = (path: string, access?: string, data: object = {}, method = "POST") =>
+    SELF.fetch("https://edgechat.test/api/v1/" + path, { method, headers: {
+      "content-type": "application/json", ...(access ? { authorization: "Bearer " + access } : {}),
+    }, body: JSON.stringify(data) });
+  async function invite(access: string) {
+    const response = await call("chat-invites", access);
+    expect(response.status).toBe(201);
+    return response.json() as Promise<import("@edgechat/protocol").ChatInvite>;
+  }
+  async function signup(token: string, invite_id: string) {
+    const client = await device(crypto.randomUUID());
+    return call("register/opaque", undefined, {
+      chat_invite: { token, invite_id }, display_name: "Guest",
+      account_credential: b64url(crypto.getRandomValues(new Uint8Array(32)).buffer),
+      device: { ...client.body, device_credential: b64url(crypto.getRandomValues(new Uint8Array(32)).buffer) },
+    });
+  }
+  it("separates registration authority, aliases, revocation and short expiry", async () => {
+    const owner = await register("issuer", await device("issuer"));
+    const peer = await register("peer", await device("peer"));
+    const ref = await invite(owner.access_token);
+    expect(ref.code).toMatch(/^[2-9A-HJ-NP-Z]{8}$/);
+    expect(ref.allow_registration).toBe(false);
+    expect((await call("chat-invites/register", peer.access_token)).status).toBe(403);
+    expect((await signup(ref.token, ref.invite_id)).status).toBe(409);
+    expect((await call("chat-invites/redeem", owner.access_token, ref)).status).toBe(409);
+    const preview = (token: string) => call("chat-invites/preview", undefined, { token });
+    expect(await (await preview(ref.code)).json()).toMatchObject({ display_name: "issuer", claimed: false });
+    const stored = await env.DB.prepare("SELECT * FROM chat_invites WHERE invite_id = ?").bind(ref.invite_id).first();
+    expect(JSON.stringify(stored)).not.toContain(ref.token);
+    expect(JSON.stringify(stored)).not.toContain(ref.code);
+    await env.DB.prepare("UPDATE chat_invites SET code_expires_at = 0 WHERE invite_id = ?").bind(ref.invite_id).run();
+    expect((await preview(ref.code)).status).toBe(409);
+    expect((await preview(ref.token)).status).toBe(200);
+    const revoke = (access: string) => call("chat-invites/" + ref.invite_id, access, {}, "DELETE");
+    expect((await revoke(peer.access_token)).status).toBe(409);
+    expect((await revoke(owner.access_token)).status).toBe(200);
+    expect((await preview(ref.token)).status).toBe(409);
+  });
+
+  it("honors blocks and resolves an existing pending chat exactly once", async () => {
+    const owner = await register("chatowner", await device("chatowner"));
+    const peer = await register("chatpeer", await device("chatpeer"));
+    const room_id = `!${crypto.randomUUID()}:localhost`;
+    const response = await call("mls/key-packages/claim", owner.access_token, { user_ids: [peer.user_id], room_id });
+    const { key_packages } = await response.json() as { key_packages: { claim_id: string; device_id: string }[] };
+    const created = await call("rooms", owner.access_token, {
+      kind: "direct", room_id, members: [peer.user_id], mls_epoch: 1, mls_welcome: "welcome", mls_ratchet_tree: "tree",
+      mls_recipients: key_packages.map(k => k.device_id), mls_claim_ids: key_packages.map(k => k.claim_id),
+    });
+    expect(await created.json()).toMatchObject({ request_status: "pending" });
+    const ref = await invite(owner.access_token);
+    const accept = () => call("chat-invites/redeem", peer.access_token, ref);
+    expect(await (await accept()).json()).toMatchObject({ room_id });
+    expect(await (await accept()).json()).toMatchObject({ room_id });
+    expect(await env.DB.prepare("SELECT status FROM direct_message_requests WHERE room_id = ?").bind(room_id).first()).toEqual({ status: "accepted" });
+    expect((await call("users/" + encodeURIComponent(peer.user_id) + "/block", owner.access_token, {}, "PUT")).status).toBe(204);
+    expect((await accept()).status).toBe(403);
+  });
+
+  it("atomically registers just one account and scopes the claim to its direct peer", async () => {
+    const owner = await register("sender", await device("sender"));
+    const other = await register("other", await device("other"));
+    const ref = await invite(owner.access_token);
+    await env.DB.prepare("UPDATE chat_invites SET allow_registration = 1 WHERE invite_id = ?").bind(ref.invite_id).run();
+    const attempts = await Promise.all([signup(ref.code, ref.invite_id), signup(ref.token, ref.invite_id)]);
+    expect(attempts.map(r => r.status).sort()).toEqual([201, 409]);
+    const winner = await attempts.find(r => r.status === 201)!.json() as { access_token: string };
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM users WHERE display_name = 'Guest'").first()).toEqual({ n: 1 });
+    expect((await call("chat-invites/preview", undefined, ref)).status).toBe(409);
+    expect((await call("chat-invites/redeem", other.access_token, ref)).status).toBe(409);
+    expect((await call("chat-invites/redeem", winner.access_token, ref)).status).toBe(200);
+    const claim = (user: string) => call("mls/key-packages/claim", winner.access_token, {
+      user_ids: [user], chat_invite_id: ref.invite_id, room_id: "!invite-test-123456:localhost",
+    });
+    expect((await claim(other.user_id)).status).toBe(409);
+    expect((await claim(owner.user_id)).status).toBe(200);
+  });
+});

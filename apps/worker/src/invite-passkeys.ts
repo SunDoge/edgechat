@@ -4,7 +4,10 @@ import type { AuthContext, Env } from "./env";
 import { HttpError, json, readJson } from "./http";
 import { relyingParty, verifyAccountAssertion } from "./passkeys";
 
-type Purpose = "enroll" | "issue";
+type Purpose = "enroll" | "issue" | "chat";
+// Separate the two issuance challenges while sharing the per-device issuance slot.
+const slot = (purpose: Purpose, origin: string) => purpose === "chat"
+  ? { purpose: "issue", origin: origin + "#chat" } : { purpose, origin };
 const lifetime = 300_000;
 const denied = () => new HttpError(403, "Invitation passkey verification failed", "invite_passkey_denied");
 
@@ -22,7 +25,7 @@ export async function invitePasskeyOptions(request: Request, env: Env, auth: Aut
   }
   const options = await generateAuthenticationOptions({ rpID, timeout: lifetime, userVerification: "required",
     allowCredentials: keys.map(key => ({ id: key.credential_id })) });
-  const values = { device_id: auth.deviceId, purpose, origin, challenge: options.challenge, expires_at: Date.now() + lifetime };
+  const values = { device_id: auth.deviceId, ...slot(purpose, origin), challenge: options.challenge, expires_at: Date.now() + lifetime };
   await db.insertInto("invite_passkey_challenges").values(values)
     .onConflict(c => c.columns(["device_id", "purpose"]).doUpdateSet(values)).execute();
   return json(options);
@@ -32,8 +35,9 @@ export async function verifyInvitePasskey(request: Request, env: Env, auth: Auth
   const { origin, rpID } = relyingParty(request);
   const db = createDatabase(env.DB);
   const body = await readJson(request, 128_000);
+  const key = slot(purpose, origin);
   const pending = await db.deleteFrom("invite_passkey_challenges").where("device_id", "=", auth.deviceId)
-    .where("purpose", "=", purpose).where("origin", "=", origin).where("expires_at", ">", Date.now())
+    .where("purpose", "=", key.purpose).where("origin", "=", key.origin).where("expires_at", ">", Date.now())
     .returning("challenge").executeTakeFirst();
   if (!pending) throw denied();
   const response = body.response as AuthenticationResponseJSON | undefined;

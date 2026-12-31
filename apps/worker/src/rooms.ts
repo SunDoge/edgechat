@@ -1,9 +1,10 @@
+import { authorizedChatInvite } from "./chat-invites";
 import { type Env, type AuthContext } from "./env";
 import { createDatabase } from "./database";
 import { type UserId, type RoomId, isNamespacedRoomId, type RoomEvent } from "@edgechat/protocol";
 import { visibleMessageEventTypes } from "./limits";
 import { avatarUrl } from "./profiles";
-import { requestView, assertNoBlockedPair, invitationAllowed, hasEstablishedRelationship, memberRole, directRequestState } from "./room-access";
+import { requestResolution, requestView, assertNoBlockedPair, invitationAllowed, hasEstablishedRelationship, memberRole, directRequestState } from "./room-access";
 import { json, readJson, HttpError, stringField, randomId } from "./http";
 import { assertLocalId, resolveAddresses, resolveAddress } from "./identity-domain";
 import { requireUser } from "./access";
@@ -74,7 +75,8 @@ export async function createRoom(request: Request, env: Env, auth: AuthContext):
   }
   const found = await db.selectFrom("users").select("user_id").where("user_id", "in", members).where("deletion_requested_at", "is", null).where("deleted_at", "is", null).execute();
   if (found.length !== members.length) throw new HttpError(404, "One or more users do not exist", "user_not_found");
-  const deniedInvitee = (await Promise.all(members.filter((userId) => userId !== auth.userId)
+  const chatInvite = await authorizedChatInvite(env, auth, body.chat_invite_id, members, kind === "direct" && purpose === "chat");
+  const deniedInvitee = !chatInvite && (await Promise.all(members.filter((userId) => userId !== auth.userId)
     .map(async (userId) => ({ userId, allowed: await invitationAllowed(env, auth.userId, userId) })))).find((entry) => !entry.allowed);
   if (deniedInvitee) throw new HttpError(403, "A user does not accept invitations from this account", "invitation_not_allowed");
   if (kind === "group" && purpose === "chat") {
@@ -84,7 +86,7 @@ export async function createRoom(request: Request, env: Env, auth: AuthContext):
   }
   const directPeer = kind === "direct" && purpose === "chat" && members.length === 2
     ? members.find((userId) => userId !== auth.userId) ?? null : null;
-  const createsMessageRequest = Boolean(directPeer && auth.actor === "user" && !(await hasEstablishedRelationship(env, auth.userId, directPeer)));
+  const createsMessageRequest = Boolean(!chatInvite && directPeer && auth.actor === "user" && !(await hasEstablishedRelationship(env, auth.userId, directPeer)));
   const welcome = purpose === "saved" && body.mls_welcome === "" ? "" : stringField(body, "mls_welcome", 1_000_000);
   const ratchetTree = stringField(body, "mls_ratchet_tree", 1_000_000);
   const epoch = Number(body.mls_epoch);
@@ -116,16 +118,18 @@ export async function createRoom(request: Request, env: Env, auth: AuthContext):
   try {
     await batch(env.DB, [
       db.insertInto("rooms").values({ room_id: roomId, home_server: roomId.slice(roomId.indexOf(":") + 1), kind, purpose, name, current_seq: 0, mls_epoch: epoch, created_by: auth.userId, created_at: now }),
+      ...(chatInvite ? [db.insertInto("chat_completions").values({ invite_id: chatInvite, room_id: roomId })] : []),
       ...(kind === "group" && purpose === "chat" ? [db.insertInto("room_profile_attachments").values({ room_id: roomId, attachment_id: null, profile_event_id: null, profile_seq: 0, updated_at: now })] : []),
       ...members.map((userId) => db.insertInto("room_members").values({ room_id: roomId, user_id: userId, role: userId === auth.userId ? "owner" as const : "member" as const, joined_at: now, removed_at: null })),
       ...recipients.map((deviceId) => db.insertInto("room_device_keys").values({ room_id: roomId, device_id: deviceId, encrypted_state: joinState, epoch, created_at: now })),
       ...roomDevices.map((device) => db.insertInto("room_devices").values({ room_id: roomId, device_id: device.device_id, user_id: device.user_id, joined_epoch: epoch, joined_seq: 0, removed_epoch: null, created_at: now, removed_at: null })),
       ...(createsMessageRequest && directPeer ? [db.insertInto("direct_message_requests").values({ room_id: roomId, requester_user_id: auth.userId, recipient_user_id: directPeer, status: "pending", created_at: now, resolved_at: null })] : []),
-      ...(createsMessageRequest ? [db.updateTable("message_request_reservations").set({ consumed_at: now }).where("room_id", "=", roomId).where("consumed_at", "is", null)] : []),
+      ...(createsMessageRequest || chatInvite ? [db.updateTable("message_request_reservations").set({ consumed_at: now }).where("room_id", "=", roomId).where("consumed_at", "is", null)] : []),
       ...members.map((userId) => db.insertInto("sync_log").values({ recipient_user_id: userId, kind: "room.event.available", room_id: roomId, seq: null, event_id: `room:${roomId}`, payload: JSON.stringify({ type: "room.available", room_id: roomId }), created_at: now })),
       ...(auth.actor === "bot" && auth.botId ? [db.updateTable("bot_integrations").set({ room_id: roomId }).where("bot_id", "=", auth.botId).where("room_id", "is", null)] : []),
     ]);
   } catch (error) {
+    if (chatInvite && error instanceof Error && /UNIQUE/.test(error.message)) throw new HttpError(409, "Retry invitation", "chat_invite_race");
     if (purpose !== "saved" || !(error instanceof Error) || !error.message.includes("UNIQUE")) throw error;
     if (claimIds.length) await db.updateTable("device_key_packages").set({ consumed_room_id: null, claimed_at: null, claimed_by_device_id: null, claim_context: null })
       .where("package_id", "in", claimIds).where("claimed_by_device_id", "=", auth.deviceId).where("consumed_room_id", "=", roomId).execute();
@@ -382,13 +386,7 @@ export async function resolveMessageRequest(env: Env, auth: AuthContext, roomId:
   if (request.status === status) return json({ room_id: roomId, status });
   if (request.status !== "pending") throw new HttpError(409, "Message request has already been resolved", "message_request_resolved");
   const now = Date.now();
-  await batch(env.DB, [
-    db.updateTable("direct_message_requests").set({ status, resolved_at: now }).where("room_id", "=", roomId).where("status", "=", "pending"),
-    ...[request.requester_user_id, request.recipient_user_id].map((userId) => db.insertInto("sync_log").values({
-      recipient_user_id: userId, kind: "room.event.available", room_id: roomId, seq: null,
-      event_id: `request:${roomId}:${status}`, payload: JSON.stringify({ type: "message_request.updated", room_id: roomId, status }), created_at: now,
-    })),
-  ]);
+  await batch(env.DB, requestResolution(db, roomId, [request.requester_user_id, request.recipient_user_id], status, now));
   return json({ room_id: roomId, status });
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { OTPInput } from "input-otp";
+import { ShortCode } from "./ShortCode";
+import { normalizeShortCode } from "./chat-link";
 import { renderSVG } from "uqr";
 import {
   deviceFingerprint, deviceLinkClaimBytes, encodeBase64Url, openAccountCredential,
@@ -23,7 +24,6 @@ import { browserDeviceName } from "./browser-device-name";
 type Request = { link_id: string; secret: string; deviceId: string; token: string; credential: string; pairingCode?: string };
 const SHORT_CODE = /^[2-9A-HJ-NP-Z]{8}$/;
 const FULL_CODE = /^[A-Za-z0-9_-]{16,96}$/;
-const normalizeShortCode = (value: string) => value.trim().toUpperCase().replace(/[\s-]/g, "");
 const randomToken = () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 const tokenHash = async (value: string) => encodeBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 
@@ -296,13 +296,9 @@ export function ApproveDevicePairing({ runtime, initialCode, onComplete }: { run
       <ActionButton variant="quiet" isDisabled={busy} onPress={() => { setCode(""); setPreview(null); setStatus(""); setError(""); }}>手动输入配对码</ActionButton>
     </div> : <div className="grid gap-2">
       <label htmlFor="device-pairing-otp" className="text-sm font-medium text-ink">新设备配对码</label>
-      <OTPInput id="device-pairing-otp" maxLength={8} inputMode="text" autoCapitalize="characters" autoComplete="off"
-        disabled={busy} value={code} pattern="^[2-9A-HJ-NP-Za-hj-np-z]*$" pasteTransformer={normalizeShortCode}
-        onChange={(value) => { setCode(normalizeShortCode(value)); setPreview(null); setStatus(""); setError(""); }}
-        render={({ slots }) => <div aria-hidden="true" className="grid w-full max-w-xs grid-cols-8 gap-1.5">
-          {slots.map(({ char, isActive }, index) => <span key={index} className={`grid h-11 min-w-0 place-items-center rounded-md border font-mono text-base font-semibold ${index === 4 ? "ml-1" : ""} ${isActive ? "border-brand ring-1 ring-brand" : "border-line bg-neutral-50"}`}>{char ?? "·"}</span>)}
-        </div>}
-      />
+      <ShortCode id="device-pairing-otp" busy={busy} code={code} onChange={value => {
+        setCode(value); setPreview(null); setStatus(""); setError("");
+      }} />
     </div>}
     {preview && <div className="break-words text-sm text-muted">
       <p className="font-semibold text-ink">{preview.display_name}</p>

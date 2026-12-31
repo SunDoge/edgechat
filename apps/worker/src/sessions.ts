@@ -1,3 +1,4 @@
+import { claimInsert, registrationChatInvite } from "./chat-invites";
 import { type Env, type AuthContext } from "./env";
 import { readJson, stringField, HttpError, randomId, sha256, json, fromB64url } from "./http";
 import { normalizedDisplayName, avatarUrl } from "./profiles";
@@ -98,7 +99,8 @@ export async function registerOpaqueAccount(request: Request, env: Env): Promise
   const retryInput = { deviceId, signingKey, encryptionKey, accountCredential, deviceCredential };
   const replay = await replayOpaqueRegistration(env, retryInput);
   if (replay) return replay;
-  const inviteHash = await registrationInviteHash(body, env);
+  const chat = body.chat_invite === undefined ? null : await registrationChatInvite(request, env, body.chat_invite as Record<string, unknown>);
+  const inviteHash = chat ? null : await registrationInviteHash(body, env);
   const db = createDatabase(env.DB);
   const localpart = `u_${randomId(18).toLowerCase()}`;
   const credential = await passwordHash(accountCredential);
@@ -110,15 +112,17 @@ export async function registerOpaqueAccount(request: Request, env: Env): Promise
       db.insertInto("devices").values({ device_id: deviceId, user_id: userId, display_name: deviceName, signing_key: signingKey, encryption_key: encryptionKey, device_credential_hash: await sha256(deviceCredential), created_at: now, last_seen_at: now, revoked_at: null }),
       ...(await keyPackageInserts(db, deviceId, packages, now)),
       ...registrationInviteUseQueries(db, inviteHash, userId, now),
+      ...(chat ? [claimInsert(db, chat, userId, now)] : []),
     ]);
   } catch (error) {
     if (inviteHash) await registrationInviteHash(body, env);
-    if (error instanceof Error && error.message.includes("UNIQUE")) {
+    if (error instanceof Error && (error.message.includes("UNIQUE") || (chat && /constraint/i.test(error.message)))) {
       // A concurrent byte-identical retry may have committed between the
       // lookup and this batch. Re-enter once through the authoritative lookup
       // path instead of creating another account or losing its credentials.
       const concurrentReplay = await replayOpaqueRegistration(env, retryInput);
       if (concurrentReplay) return concurrentReplay;
+      if (chat) throw new HttpError(409, "Chat invitation unavailable", "chat_invite_unavailable");
       throw new HttpError(409, "Device or KeyPackage already exists", "already_exists");
     }
     throw error;

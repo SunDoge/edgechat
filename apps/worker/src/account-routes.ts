@@ -1,3 +1,4 @@
+import { chatInviteRoutes } from "./chat-invites";
 import { avatarUrl, userProfile, updateUserProfile, uploadProfileAvatar, deleteProfileAvatar } from "./profiles";
 import { changePassword } from "./sessions";
 import { json, HttpError } from "./http";
@@ -19,6 +20,7 @@ import { listBots, createBot, revokeBot } from "./capabilities";
 import type { AuthenticatedRequest } from "./router";
 
 export async function accountRoutes({ request, env, auth, path, url }: AuthenticatedRequest): Promise<Response | undefined> {
+  if (path.startsWith("/api/v1/chat-invites")) return chatInviteRoutes(request, env, auth, path);
   if (path === "/api/v1/me/handle" && (request.method === "GET" || request.method === "PUT")) {
     requireUser(auth);
     return contactHandle(request, env, auth);

@@ -168,6 +168,27 @@ export interface BotRateWindows {
   window_started_at: number;
 }
 
+export interface ChatClaims {
+  claimed_at: number;
+  invite_id: string;
+  user_id: string;
+}
+
+export interface ChatCompletions {
+  invite_id: string;
+  room_id: string;
+}
+
+export interface ChatInvites {
+  allow_registration: number;
+  code_expires_at: number;
+  code_hash: string;
+  creator_id: string;
+  expires_at: number;
+  invite_id: string;
+  token_hash: string;
+}
+
 export interface DeviceBackupCheckpoints {
   checkpoint_hash: string;
   consumed_at: number | null;
@@ -752,6 +773,9 @@ export interface DB {
   attachments: Attachments;
   bot_integrations: BotIntegrations;
   bot_rate_windows: BotRateWindows;
+  chat_claims: ChatClaims;
+  chat_completions: ChatCompletions;
+  chat_invites: ChatInvites;
   device_backup_checkpoints: DeviceBackupCheckpoints;
   device_draft_envelopes: DeviceDraftEnvelopes;
   device_key_packages: DeviceKeyPackages;

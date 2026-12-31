@@ -1,3 +1,4 @@
+import type { ChatInviteRef } from "@edgechat/protocol";
 import { saveIdentity } from "@edgechat/client-storage/vault";
 import { type LocalDatabase, type LocalMessage, type LocalMessageWindow, type SearchResult } from "@edgechat/db";
 import { MAX_MESSAGE_TEXT_LENGTH, assertMessageEnvelope, createMessagePayload, embeddedImagePreviewByteLength, messageText, normalizeMessagePayload, prepareImageMetadata, type AttachmentMetadata, type MessagePayload } from "@edgechat/message-content";
@@ -258,11 +259,18 @@ export class BrowserMessagingRuntime extends EventTarget {
     return eventId;
   }
 
-  async createRoom(memberIds: readonly UserId[], name?: string): Promise<RoomId> {
+  async acceptChatInvite(ref: ChatInviteRef): Promise<RoomId> {
+    const claim = await this.api.redeemChatInvite(ref);
+    if (!claim.room_id) return this.createRoom([claim.creator_id], undefined, claim.invite_id);
+    await this.refreshRooms();
+    return claim.room_id;
+  }
+
+  async createRoom(memberIds: readonly UserId[], name?: string, chatInviteId?: string): Promise<RoomId> {
     const members = [...new Set(memberIds.filter((userId) => userId !== this.session.user_id))];
     if (!members.length || members.length > 31) throw new RangeError("A room requires 1-31 other members");
     const roomId = `!${encodeBase64Url(crypto.getRandomValues(new Uint8Array(18)))}:${serverName(this.session)}` as RoomId;
-    const claimed = await this.api.claimMlsKeyPackages(members, roomId);
+    const claimed = await this.api.claimMlsKeyPackages(members, roomId, chatInviteId);
     if (!claimed.key_packages.length) throw new Error("No active recipient device has an MLS KeyPackage");
     const created = await this.exclusiveMls(async () => {
       const result = this.mls.createGroup(roomId, claimed.key_packages.map((item) => item.key_package));
@@ -271,6 +279,7 @@ export class BrowserMessagingRuntime extends EventTarget {
     });
     await this.api.createRoom({
       room_id: roomId,
+      chat_invite_id: chatInviteId,
       kind: members.length === 1 ? "direct" : "group",
       name: null,
       members,

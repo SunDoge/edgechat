@@ -8,7 +8,7 @@ import { ActionButton, TextInput } from "./ui";
 
 type Person = { user_id: string; display_name: string; avatar_url?: string | null };
 
-export function NewConversationDialog({ runtime, initialQuery, onClose, onCreated }: { initialQuery?: string; runtime: BrowserMessagingRuntime; onClose(): void; onCreated(roomId: RoomId): void }) {
+export function NewConversationDialog({ runtime, initialQuery, onClose, onCreated, onInvite }: { onInvite(mode: "create" | "join"): void; initialQuery?: string; runtime: BrowserMessagingRuntime; onClose(): void; onCreated(roomId: RoomId): void }) {
   const [query, setQuery] = useState(initialQuery ?? "");
   const [results, setResults] = useState<Person[]>([]);
   const [chosen, setChosen] = useState<Person[]>([]);
@@ -50,6 +50,10 @@ export function NewConversationDialog({ runtime, initialQuery, onClose, onCreate
       <Dialog aria-label="新建对话" className="outline-none">
         <header className="flex h-16 items-center justify-between border-b border-black/5 px-5"><Heading slot="title" className="font-semibold text-ink">新建对话</Heading><ActionButton variant="icon" aria-label="关闭" onPress={onClose}><IconX className="size-5" /></ActionButton></header>
         <div className="grid gap-4 p-5">
+          {!chosen.length && !query && <div className="grid grid-cols-2 gap-2">
+            <ActionButton onPress={() => onInvite("create")}>邀请朋友</ActionButton>
+            <ActionButton variant="quiet" className="bg-brand-soft" onPress={() => onInvite("join")}>输入对接码</ActionButton>
+          </div>}
           {chosen.length > 1 && <TextInput label="群聊名称" value={name} onChange={setName} inputProps={{ placeholder: "例如：周末计划", maxLength: 100 }} />}
           {chosen.length > 0 && <div className="flex flex-wrap gap-2">{chosen.map((person) => <Button key={person.user_id} onPress={() => toggle(person)} className="rounded-full bg-brand-soft px-3 py-1.5 text-sm font-medium text-brand outline-none focus-visible:ring-2 focus-visible:ring-brand">{person.display_name} ×</Button>)}</div>}
           <TextField aria-label="查找用户" value={query} onChange={setQuery} autoFocus className="group relative"><Label className="sr-only">查找用户</Label><IconSearch className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted" /><Input className="h-11 w-full rounded-lg bg-white pl-9 pr-3 text-base ring-1 ring-inset ring-black/10 outline-none group-data-[focus-within]:ring-2 group-data-[focus-within]:ring-brand" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="用户名、完整地址或联系人链接" /></TextField>

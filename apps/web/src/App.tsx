@@ -12,12 +12,14 @@ import { ApiClient } from "@edgechat/sync";
 import { useStore } from "zustand";
 import { bindLocalProfile, leaveLocalProfile, type LocalProfile } from "@edgechat/client-storage/local-profiles";
 import { AuthScreen } from "./AuthScreen";
-import type { AuthResult } from "./auth-model";
+import { chatToken } from "./chat-link";
+import { authenticate, type AuthResult } from "./auth-model";
 import { ActionButton } from "./ui";
 import { createAppStore } from "./app-store";
 import { parseDevicePairingHash } from "./device-pairing-link";
 import { parseNotificationTarget } from "./notification-route";
 
+const ChatInvitation = lazy(() => import("./ChatInvitation"));
 const ConversationView = lazy(() => import("./ConversationView").then(({ ConversationView }) => ({ default: ConversationView })));
 const NewConversationDialog = lazy(() => import("./NewConversationDialog").then(({ NewConversationDialog }) => ({ default: NewConversationDialog })));
 const SearchDialog = lazy(() => import("./SearchDialog").then(({ SearchDialog }) => ({ default: SearchDialog })));
@@ -48,6 +50,21 @@ export function App({ profile, initialToken }: Props) {
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const messageReadVersion = useRef(0);
+  const [invitation, setInvitation] = useState<"join" | "create" | null>(() => chatToken(location.hash) ? "join" : null);
+  const [token, setJoinToken] = useState(() => chatToken(location.hash) ?? "");
+  const [loginFirst, setLoginFirst] = useState(false);
+  function openInvitation(token: string) {
+    setJoinToken(token);
+    history.replaceState(history.state, "", location.pathname + location.search + (token ? "#join=" + token : ""));
+    setLoginFirst(false);
+    setInvitation("join");
+  }
+  function closeInvitation() {
+    setJoinToken("");
+    if (chatToken(location.hash)) history.replaceState(history.state, "", location.pathname + location.search);
+    setInvitation(null);
+    setLoginFirst(false);
+  }
   const [contact, setContact] = useState<string | null>(() => parseContactHash(location.hash));
   const [searchRoomId, setSearchRoomId] = useState<RoomId | "all" | null>(null);
   const [jumpMessageId, setJumpMessageId] = useState<string | null>(null);
@@ -59,6 +76,13 @@ export function App({ profile, initialToken }: Props) {
 
   useEffect(() => {
     function openAccountLink() {
+      setJoinToken(chatToken(location.hash) ?? "");
+      if (chatToken(location.hash)) {
+        setContact(null); setSettingsOpen(false); setSearchRoomId(null);
+        setLoginFirst(false); setInvitation("join");
+        return;
+      }
+      setInvitation(null);
       const address = parseContactHash(location.hash);
       if (address) {
         history.replaceState(history.state, "", location.pathname + location.search);
@@ -343,11 +367,26 @@ export function App({ profile, initialToken }: Props) {
   }
 
   if (checkingSession && !sessionState) return <main className="grid min-h-dvh place-items-center bg-white text-sm text-muted" role="status">正在读取本机会话…</main>;
-  if (!sessionState) return <AuthScreen profileId={profile.profile_id} api={api} core={core} onReady={authenticated} onSwitchAccount={profile.user_id ? signOut : undefined} />;
+  const inviteDialog = invitation && (!loginFirst || runtime) && (!sessionState || runtime) &&
+    <Suspense fallback={<p role="status">正在打开邀请…</p>}>
+      <ChatInvitation key={invitation + token} api={api} mode={invitation} token={token}
+        userId={runtime?.session.user_id} onClose={closeInvitation} onToken={openInvitation} onLogin={() => setLoginFirst(true)}
+        onAccept={async (chatInvite, displayName) => {
+          if (!runtimeRef.current) {
+            await authenticated(await authenticate({ mode: "register", profileId: profile.profile_id,
+              displayName, chatInvite, username: "", password: "", api, core }));
+          }
+          const active = runtimeRef.current;
+          if (!active) throw new Error("Session unavailable");
+          const id = await active.acceptChatInvite(chatInvite);
+          if (runtimeRef.current === active) { closeInvitation(); selectRoom(id); }
+        }} />
+    </Suspense>;
+  if (!sessionState) return <>{inviteDialog}<AuthScreen key={String(loginFirst)} loginFirst={loginFirst} onChatInvite={openInvitation} profileId={profile.profile_id} api={api} core={core} onReady={authenticated} onSwitchAccount={profile.user_id ? signOut : undefined} /></>;
 
   const visibleRoomId = selectedId ?? (!runtime ? notificationTarget?.roomId : null);
   const selected = rooms.find((room) => room.room_id === visibleRoomId) ?? null;
-  return <main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[clamp(19rem,30vw,25rem)_minmax(0,1fr)]">
+  return <>{inviteDialog}<main className="grid h-dvh min-w-0 overflow-hidden bg-chat antialiased md:grid-cols-[clamp(19rem,30vw,25rem)_minmax(0,1fr)]">
     <ChatSidebar key={sessionState.session.device_id} runtime={runtime} session={sessionState.session} connection={connection}
       rooms={rooms} selectedId={selected?.room_id ?? null} error={error} loadingRooms={loadingRooms} onSelect={selectRoom}
       onCreate={() => setContact("")} onSettings={() => setSettingsOpen(true)} onSaved={() => void openSavedMessages()}
@@ -357,9 +396,9 @@ export function App({ profile, initialToken }: Props) {
       {preview && preview.roomId === selected.room_id && preview.seq === notificationTarget?.seq &&
         <p className="m-4 max-h-[50dvh] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl bg-white p-3 text-ink">{preview.text}</p>}
     </section> : <section className="chat-paper hidden place-items-center md:grid"><h2 className="chat-date">选择一段对话，开始聊天</h2></section>}
-    {contact !== null && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog key={contact} initialQuery={contact} runtime={runtime} onClose={() => setContact(null)} onCreated={(roomId) => { setContact(null); selectRoom(roomId); }} /></Suspense>}
+    {contact !== null && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><NewConversationDialog onInvite={mode => { setContact(null); setInvitation(mode); }} key={contact} initialQuery={contact} runtime={runtime} onClose={() => setContact(null)} onCreated={(roomId) => { setContact(null); selectRoom(roomId); }} /></Suspense>}
     {searchRoomId && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SearchDialog runtime={runtime} roomId={searchRoomId === "all" ? undefined : searchRoomId} onClose={() => { navigationVersion.current++; setSearchRoomId(null); }} onOpenResult={(result) => void openSearchResult(result)} /></Suspense>}
     {settingsOpen && runtime && <Suspense fallback={<p role="status" className="fixed bottom-4 right-4 z-50 rounded-lg bg-white p-3 text-sm shadow">正在打开…</p>}><SettingsDialog accessToken={sessionState.token} runtime={runtime} pairingCode={pairingCode} pushStatus={pushStatus} pushBusy={pushBusy} onEnablePush={enablePush} onDisablePush={turnOffPush} onSignOut={signOut} onClose={() => { setSettingsOpen(false); setPairingCode(null); }} /></Suspense>}
     {pwaUpdate !== "idle" && <aside className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-ink px-4 py-3 text-sm text-white shadow-xl" aria-live="polite"><p className="min-w-0 flex-1">{pwaUpdate === "applying" ? "正在应用更新…" : "新版本已准备好"}</p>{pwaUpdate === "ready" && <><ActionButton variant="quiet" onPress={dismissPwaUpdate} className="h-9 text-white hover:bg-white/10">稍后</ActionButton><ActionButton variant="quiet" onPress={() => applyPwaUpdate()} className="bg-white font-semibold">更新</ActionButton></>}</aside>}
-  </main>;
+  </main></>;
 }
