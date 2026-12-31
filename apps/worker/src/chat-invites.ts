@@ -7,7 +7,6 @@ import { limitUnauthenticatedRequest } from "./abuse";
 import { createDatabase } from "./database";
 import { HttpError, json, randomId, readJson, sha256, stringField } from "./http";
 import { invitePasskeyOptions, verifyInvitePasskey } from "./invite-passkeys";
-import { DEVICE_PAIRING_ALPHABET } from "./limits";
 import { avatarUrl } from "./profiles";
 import { registrationMode } from "./registration";
 import { requestResolution, assertNoBlockedPair } from "./room-access";
@@ -17,21 +16,34 @@ const day = 86_400_000;
 const unavailable = () => new HttpError(409, "Chat invitation unavailable", "chat_invite_unavailable");
 type DB = ReturnType<typeof createDatabase>;
 
+function numericCode(): string {
+  // Reject the incomplete final bucket to keep all eight-digit strings equally likely.
+  const range = 100_000_000;
+  const limit = Math.floor(2 ** 32 / range) * range;
+  let n: number;
+  do { n = crypto.getRandomValues(new Uint32Array(1))[0]; } while (n >= limit);
+  return String(n % range).padStart(8, "0");
+}
+
 async function issue(env: Env, creator_id: UserId, allow_registration: boolean) {
   const db = createDatabase(env.DB);
   const token = randomId(32);
-  const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), n => DEVICE_PAIRING_ALPHABET[n & 31]).join("");
   const now = Date.now();
   const info = { invite_id: randomId(18), code_expires_at: now + 600_000, expires_at: now + day };
-  await db.insertInto("chat_invites").values({ ...info, creator_id, allow_registration: Number(allow_registration),
-    token_hash: await sha256(token), code_hash: await sha256(code) }).execute();
-  return json({ ...info, allow_registration, token, code }, 201);
+  const token_hash = await sha256(token);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = numericCode();
+    const inserted = await db.insertInto("chat_invites").values({ ...info, creator_id, allow_registration: Number(allow_registration),
+      token_hash, code_hash: await sha256(code) }).onConflict(c => c.column("code_hash").doNothing()).returning("invite_id").executeTakeFirst();
+    if (inserted) return json({ ...info, allow_registration, token, code }, 201);
+  }
+  throw new HttpError(503, "Try again shortly", "chat_code_busy");
 }
 
 async function lookup(request: Request, env: Env, body: Record<string, unknown>, viewer?: UserId) {
   await limitUnauthenticatedRequest(request, env, "chat-invite", request.headers.get("cf-connecting-ip") ?? "unknown");
   const token = stringField(body, "token", 64);
-  const short = /^[2-9A-HJ-NP-Z]{8}$/.test(token);
+  const short = /^[0-9]{8}$/.test(token);
   if (!short && !/^[a-zA-Z0-9_-]{43}$/.test(token)) throw unavailable();
   const row = await createDatabase(env.DB).selectFrom("chat_invites as i")
     .innerJoin("users as u", "u.user_id", "i.creator_id")

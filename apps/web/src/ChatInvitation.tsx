@@ -37,13 +37,13 @@ function ShareInvite({ invite }: { invite: ChatInvite }) {
     const timer = setTimeout(() => setExpired(true), invite.code_expires_at - Date.now());
     return () => clearTimeout(timer);
   }, [invite]);
-  const code = invite.code.slice(0, 4) + "-" + invite.code.slice(4);
+  const code = invite.code.slice(0, 4) + " " + invite.code.slice(4);
   return <div className="grid justify-items-center gap-2 text-center">
     <p className="text-sm text-muted">{invite.allow_registration ? "可注册新账户" : "仅限已有账户"} · 仅一人可领取</p>
     <img className="size-44" alt="聊天邀请二维码" src={"data:image/svg+xml," + encodeURIComponent(renderSVG(url, { ecc: "M", border: 4, pixelSize: 5 }))} />
     {expired ? <p className="text-sm text-muted">对接码已过期</p> : <>
       <strong className="select-all font-mono text-2xl tracking-widest">{code}</strong>
-      <CopyButton value={code} label="复制对接码" />
+      <CopyButton value={invite.code} label="复制对接码" />
     </>}
     <p className="text-xs text-muted">对接码 10 分钟有效，链接和二维码 24 小时有效</p>
     <p className="select-all break-all text-left text-xs text-muted">{url}</p>
@@ -116,9 +116,9 @@ export default function ChatInvitation({ api, mode, token, userId, onClose, onLo
                 <ActionButton variant="quiet" isDisabled={busy} onPress={() => void revoke(item.invite_id)}>撤销</ActionButton>
               </div>)}</details>}
           </> : !token ? <>
-            <label htmlFor="chat-code" className="text-sm text-muted">输入朋友发来的 8 位对接码</label>
-            <ShortCode id="chat-code" code={code} busy={busy} onChange={setCode} />
-            <ActionButton isDisabled={code.length !== 8} onPress={() => onToken(code)}>查看邀请</ActionButton>
+            <label htmlFor="chat-code" className="text-sm text-muted">输入 8 位数字，或粘贴对接码或聊天链接</label>
+            <ShortCode id="chat-code" code={code} busy={busy} onChange={setCode} onChatToken={onToken} />
+            <p className="text-xs text-muted">输满后自动显示邀请人，确认后才会开始聊天。</p>
           </> : preview ? <>
             <div className="grid justify-items-center gap-2">
               {preview.avatar_url && <img src={preview.avatar_url} className="size-16 rounded-full" alt="" />}
@@ -134,7 +134,10 @@ export default function ChatInvitation({ api, mode, token, userId, onClose, onLo
                 {busy ? "正在连接…" : preview.claimed ? "继续聊天" : "开始聊天"}
               </ActionButton>}
             {!userId && <ActionButton variant="quiet" isDisabled={busy} onPress={onLogin}>{signup ? "使用已有账户" : "请先登录已有账户"}</ActionButton>}
-          </> : error ? <ActionButton variant="quiet" onPress={() => setRetry(n => n + 1)}>重试</ActionButton> : <p role="status">正在查看邀请…</p>}
+          </> : error ? <>
+            <ActionButton onPress={() => onToken("")}>重新输入对接码</ActionButton>
+            <ActionButton variant="quiet" onPress={() => setRetry(n => n + 1)}>重试</ActionButton>
+          </> : <p role="status">正在查看邀请…</p>}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>
       </Dialog>

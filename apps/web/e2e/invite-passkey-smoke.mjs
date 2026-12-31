@@ -85,8 +85,17 @@ try {
   await friend.getByText("邀请管理员", { exact: true }).waitFor();
   await friend.getByRole("button", { name: "关闭", exact: true }).click();
   await friend.getByRole("button", { name: "输入对接码" }).click();
-  await friend.locator("#chat-code").fill(code.replace("-", ""));
-  await friend.getByRole("button", { name: "查看邀请" }).click();
+  assert.match(code, /^[0-9]{4} [0-9]{4}$/);
+  const digits = code.replace(" ", "");
+  const field = friend.locator("#chat-code");
+  assert.equal(await field.getAttribute("inputmode"), "numeric");
+  await field.evaluate((input, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, digits === "00000000" ? "1111 1111" : "0000 0000");
+  await friend.getByRole("button", { name: "重新输入对接码" }).click();
+  await field.pressSequentially(digits);
   await friend.getByLabel("你的昵称").fill("手机朋友");
   await friend.route("**/chat-invites/redeem", route => route.abort(), { times: 1 });
   await friend.getByRole("button", { name: "开始聊天" }).click();

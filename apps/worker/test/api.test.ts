@@ -3976,7 +3976,7 @@ describe("single-use chat invitations", () => {
     const owner = await register("issuer", await device("issuer"));
     const peer = await register("peer", await device("peer"));
     const ref = await invite(owner.access_token);
-    expect(ref.code).toMatch(/^[2-9A-HJ-NP-Z]{8}$/);
+    expect(ref.code).toMatch(/^[0-9]{8}$/);
     expect(ref.allow_registration).toBe(false);
     expect((await call("chat-invites/register", peer.access_token)).status).toBe(403);
     expect((await signup(ref.token, ref.invite_id)).status).toBe(409);
@@ -3985,7 +3985,7 @@ describe("single-use chat invitations", () => {
     expect(await (await preview(ref.code)).json()).toMatchObject({ display_name: "issuer", claimed: false });
     const stored = await env.DB.prepare("SELECT * FROM chat_invites WHERE invite_id = ?").bind(ref.invite_id).first();
     expect(JSON.stringify(stored)).not.toContain(ref.token);
-    expect(JSON.stringify(stored)).not.toContain(ref.code);
+    expect(Object.values(stored ?? {})).not.toContain(ref.code);
     await env.DB.prepare("UPDATE chat_invites SET code_expires_at = 0 WHERE invite_id = ?").bind(ref.invite_id).run();
     expect((await preview(ref.code)).status).toBe(409);
     expect((await preview(ref.token)).status).toBe(200);
